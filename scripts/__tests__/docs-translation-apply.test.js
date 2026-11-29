@@ -410,6 +410,28 @@ describe('applyResults MDX', () => {
   });
 });
 
+describe('page label consistency', () => {
+  const target = sourceToTranslatedPath(SOURCE, 'hi-IN');
+  const translatedFirst = 'चालान दोबारा भेजने के लिए **दोबारा भेजें** दबाएँ।';
+  const englishLabelFirst = 'चालान दोबारा भेजने के लिए **Send again** दबाएँ।';
+  const translatedSecond = 'अगर यह नहीं पहुँचता, तो फिर से **दोबारा भेजें** दबाएँ।';
+  const englishLabelSecond = 'अगर यह नहीं पहुँचता, तो फिर से **Send again** दबाएँ।';
+
+  it.each([
+    ['hi-IN mixed', translatedFirst, englishLabelSecond, 0, 1],
+    ['hi-IN consistent', translatedFirst, translatedSecond, 1, 0],
+    ['English everywhere', englishLabelFirst, englishLabelSecond, 1, 0],
+  ])('%s', (_name, first, second, applied, rejected) => {
+    write(SOURCE, 'Press **Send again** to resend the invoice.\n\nIf it does not arrive, press **Send again** once more.\n');
+    siblings();
+    write(TARGET, GERMAN);
+    const entry = { ...ENTRY, locale: 'hi-IN', target, pending: [1], reused: { 0: first } };
+    const { report } = apply(entry, [result(['unused', second], target, 'hi-IN')]);
+    expect(report).toMatchObject({ applied, rejected });
+    expect(report.rejected_details).toEqual(rejected ? [{ target, unit: 'u1', reason: 'page_label_untranslated (Send again)' }] : []);
+  });
+});
+
 describe('applyResults render check', () => {
   const ZH_TARGET = sourceToTranslatedPath(SOURCE, 'zh-CN');
   const ZH_ENTRY = { ...ENTRY, target: ZH_TARGET, locale: 'zh-CN', pending: [0] };
