@@ -354,7 +354,7 @@ import { ReceiptAnatomy, PriceFlow, FieldIndex, Recipes, Recipe } from '@site/sr
     { name: 'key', type: 'string', desc: "변하지 않는 품목 키 / 주문 품목 ID입니다.", sample: [{ k: 'key', v: '"412"', str: true }] },
     { name: 'sku', type: 'string', desc: "상품 SKU입니다.", sample: [{ k: 'sku', v: '"ESP-500"', str: true }] },
     { name: 'name', type: 'string', desc: "상품 또는 품목 표시 이름입니다.", sample: [{ k: 'name', v: '"Espresso Beans"', str: true }] },
-    { name: 'qty', type: 'number', desc: "판매 수량입니다.", sample: [{ k: 'qty', v: '2' }] },
+    { name: 'qty', type: 'number', desc: "판매 수량입니다. 반품 항목에서는 음수로 표시됩니다. 예를 들어 판매 시 반품한 항목은 `-1`입니다.", sample: [{ k: 'qty', v: '2' }] },
     { name: 'qty_refunded', type: 'number', desc: "이 품목의 환불 수량입니다.", sample: [{ k: 'qty_refunded', v: '0' }] },
     {
       name: 'regular_price', type: 'number', badges: ['money', 'nullable', 'variants'],
@@ -373,17 +373,17 @@ import { ReceiptAnatomy, PriceFlow, FieldIndex, Recipes, Recipe } from '@site/sr
     },
     {
       name: 'line_regular_total', type: 'number', badges: ['money', 'nullable', 'variants'],
-      desc: "기록된 정상가에 수량을 곱한 값입니다.",
+      desc: "기록된 정상 가격에 수량을 곱한 값입니다. 반품 항목에서는 `0`입니다.",
       sample: [{ k: 'line_regular_total', v: '34' }, { k: 'line_regular_total_display', v: '"$34.00"', str: true }],
     },
     {
       name: 'line_selling_total', type: 'number', badges: ['money', 'nullable', 'variants'],
-      desc: "쿠폰 적용 전 판매가에 수량을 곱한 값입니다.",
+      desc: "쿠폰 적용 전 판매 가격에 수량을 곱한 값입니다. 반품 항목에서는 `0`입니다.",
       sample: [{ k: 'line_selling_total', v: '29' }, { k: 'line_selling_total_display', v: '"$29.00"', str: true }],
     },
     {
       name: 'line_savings', type: 'number', badges: ['money', 'nullable', 'variants'],
-      desc: "이 품목의 정상가 대비 판매가 절약액 합계입니다.",
+      desc: "이 항목의 정상 가격과 판매 가격 간 총 절감액입니다. 반품 항목에서는 `0`입니다.",
       sample: [{ k: 'line_savings', v: '5' }, { k: 'line_savings_display', v: '"$5.00"', str: true }],
     },
     {
@@ -421,7 +421,7 @@ import { ReceiptAnatomy, PriceFlow, FieldIndex, Recipes, Recipe } from '@site/sr
       desc: "이 품목의 총 환불액을 양수로 나타낸 값입니다.",
       sample: [{ k: 'total_refunded', v: '0' }, { k: 'total_refunded_display', v: '""', str: true }],
     },
-    { name: 'taxes', type: 'array', desc: "이 품목의 세율별 세금 행입니다." },
+    { name: 'taxes', type: 'array', desc: "이 항목에 적용된 세율별 세금 행입니다. 현재 세금 표가 아니라 주문 당시 적용된 세금 이름과 세율이 표시됩니다. 환불에는 원래 주문의 값이 적용됩니다." },
     { name: 'meta', type: 'array', desc: "`{key, value}` 쌍으로 된 주문 품목 메타데이터입니다." },
     { name: 'attributes', type: 'array', desc: "`{key, value}` 쌍으로 된 상품/옵션 속성입니다." },
   ]}
@@ -535,12 +535,12 @@ import { ReceiptAnatomy, PriceFlow, FieldIndex, Recipes, Recipe } from '@site/sr
     },
     {
       name: 'sale_savings_total', type: 'number', badges: ['money', 'nullable', 'variants'],
-      desc: "기록된 상품별 정상가 대비 판매가 절약액의 총합입니다. 카탈로그 세일과 계산대에서의 가격 변경을 포함합니다.",
+      desc: "카탈로그 판매와 계산대 가격 변경을 포함한 제품 항목 전체의 기록된 정상 가격 대비 판매 가격 절감액입니다. `0` 미만이 될 수 없습니다.",
       sample: [{ k: 'sale_savings_total', v: '5' }, { k: 'sale_savings_total_display', v: '"$5.00"', str: true }],
     },
     {
       name: 'total_saved', type: 'number', badges: ['money', 'nullable', 'variants'],
-      desc: "WooCommerce 할인액과 정상가 대비 절약액을 합산하고 이전 버전의 중복분을 제거한 값입니다. 고객에게 전체 절약액을 하나의 금액으로 보여 줍니다.",
+      desc: "WooCommerce 할인과 정상 가격 대비 절감액을 합산하고 기존 중복분은 제외한 값입니다. 고객에게 표시되는 전체 절약 금액입니다. 반품 항목이 있어도 `0` 미만이 될 수 없습니다.",
       sample: [{ k: 'total_saved', v: '10.28' }, { k: 'total_saved_display', v: '"$10.28"', str: true }],
     },
     {
@@ -578,7 +578,7 @@ import { ReceiptAnatomy, PriceFlow, FieldIndex, Recipes, Recipe } from '@site/sr
       desc: "합계에서 환불액을 뺀 값으로, 최솟값은 0입니다. 환불이 없으면 `0`이므로 `refund_total`을 표시 조건으로 사용하세요.",
       sample: [{ k: 'net_total', v: '52.72' }, { k: 'net_total_display', v: '"$52.72"', str: true }],
     },
-    { name: 'total_qty', type: 'number', desc: "품목 수량의 합계입니다.", sample: [{ k: 'total_qty', v: '4' }] },
+    { name: 'total_qty', type: 'number', desc: "항목 수량의 합계, 즉 순수량입니다. 반품 항목의 음수 수량도 합계에서 차감됩니다.", sample: [{ k: 'total_qty', v: '4' }] },
     { name: 'line_count', type: 'number', desc: "상품 품목 행의 수입니다.", sample: [{ k: 'line_count', v: '3' }] },
   ]}
 />
