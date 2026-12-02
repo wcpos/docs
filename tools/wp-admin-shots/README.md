@@ -37,7 +37,8 @@ The seed also turns the POS setting `force_ssl` off, so `/pos` stays on plain ht
 `webpos <page>` drives the web POS at `/pos` in Playwright Chromium (1024×768, light) as Maya, with a
 fixed flow per page in `WEBPOS_SHOTS`. For `orders` it rings up a Stoneware Mug in cash at Front counter,
 then shoots the order's View with Change tender (step 5) and the Change tender sheet with Card picked
-(step 6), never confirming. wcpos-polylang 0.1.2 filters products by language although they are not a
+(step 6), never confirming. `webpos orders --flow reopen` takes no payment: it sends one unpaid mug order to
+On hold, shoots it on its View with Re-open (step 7), re-opens it to the cart with its tab (step 8), then voids it. wcpos-polylang 0.1.2 filters products by language although they are not a
 translated type, which empties `/pos`, so the run deactivates it and reactivates it afterwards, even on
 failure. The shots are merged into `static/img/2.x/<page>/en/manifest.json`: captures with the same step,
 device, colour scheme and scale are replaced, everything else is kept.
