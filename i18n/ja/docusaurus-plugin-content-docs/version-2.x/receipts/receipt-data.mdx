@@ -354,7 +354,7 @@ import { ReceiptAnatomy, PriceFlow, FieldIndex, Recipes, Recipe } from '@site/sr
     { name: 'key', type: 'string', desc: "変化しない明細行キー / 注文項目 ID。", sample: [{ k: 'key', v: '"412"', str: true }] },
     { name: 'sku', type: 'string', desc: "商品の SKU。", sample: [{ k: 'sku', v: '"ESP-500"', str: true }] },
     { name: 'name', type: 'string', desc: "商品または明細行の表示名。", sample: [{ k: 'name', v: '"Espresso Beans"', str: true }] },
-    { name: 'qty', type: 'number', desc: "販売数量。", sample: [{ k: 'qty', v: '2' }] },
+    { name: 'qty', type: 'number', desc: "販売数量。返品行では負の値になり、販売済みの商品を返品する場合は`-1`のようになります。", sample: [{ k: 'qty', v: '2' }] },
     { name: 'qty_refunded', type: 'number', desc: "この明細行の払い戻し数量。", sample: [{ k: 'qty_refunded', v: '0' }] },
     {
       name: 'regular_price', type: 'number', badges: ['money', 'nullable', 'variants'],
@@ -373,17 +373,17 @@ import { ReceiptAnatomy, PriceFlow, FieldIndex, Recipes, Recipe } from '@site/sr
     },
     {
       name: 'line_regular_total', type: 'number', badges: ['money', 'nullable', 'variants'],
-      desc: "記録された通常価格に数量を掛けた値。",
+      desc: "記録された通常価格に数量を掛けた金額。返品行では`0`です。",
       sample: [{ k: 'line_regular_total', v: '34' }, { k: 'line_regular_total_display', v: '"$34.00"', str: true }],
     },
     {
       name: 'line_selling_total', type: 'number', badges: ['money', 'nullable', 'variants'],
-      desc: "クーポン適用前の販売価格に数量を掛けた値。",
+      desc: "クーポン適用前の販売価格に数量を掛けた金額。返品行では`0`です。",
       sample: [{ k: 'line_selling_total', v: '29' }, { k: 'line_selling_total_display', v: '"$29.00"', str: true }],
     },
     {
       name: 'line_savings', type: 'number', badges: ['money', 'nullable', 'variants'],
-      desc: "この明細行の、通常価格から販売価格への値引き額の合計。",
+      desc: "この行の通常価格から販売価格への値下げ合計。返品行では`0`です。",
       sample: [{ k: 'line_savings', v: '5' }, { k: 'line_savings_display', v: '"$5.00"', str: true }],
     },
     {
@@ -421,7 +421,7 @@ import { ReceiptAnatomy, PriceFlow, FieldIndex, Recipes, Recipe } from '@site/sr
       desc: "この明細行の払い戻し合計額を正の値で表したもの。",
       sample: [{ k: 'total_refunded', v: '0' }, { k: 'total_refunded_display', v: '""', str: true }],
     },
-    { name: 'taxes', type: 'array', desc: "この明細行の税率別の税額行。" },
+    { name: 'taxes', type: 'array', desc: "この行に適用された税率ごとの税行です。現在の税テーブルではなく、注文時の税ラベルと税率が表示されます。返金では親注文のものが使われます。" },
     { name: 'meta', type: 'array', desc: "`{key, value}` のペアで表した注文項目のメタデータ。" },
     { name: 'attributes', type: 'array', desc: "`{key, value}` のペアで表した商品・バリエーションの属性。" },
   ]}
@@ -535,12 +535,12 @@ import { ReceiptAnatomy, PriceFlow, FieldIndex, Recipes, Recipe } from '@site/sr
     },
     {
       name: 'sale_savings_total', type: 'number', badges: ['money', 'nullable', 'variants'],
-      desc: "商品明細全体で記録された、通常価格から販売価格への値引き額の合計。カタログのセールとレジでの価格変更を含みます。",
+      desc: "商品行全体の、記録された通常価格から販売価格への値下げ合計です。カタログ販売とレジでの価格変更を含みます。`0`未満にはなりません。",
       sample: [{ k: 'sale_savings_total', v: '5' }, { k: 'sale_savings_total_display', v: '"$5.00"', str: true }],
     },
     {
       name: 'total_saved', type: 'number', badges: ['money', 'nullable', 'variants'],
-      desc: "WooCommerce の割引額と通常価格からの値引き額を合算し、旧バージョンでの重複を除いた値。お得になった金額の全体を顧客に示す一つの数値です。",
+      desc: "WooCommerceの割引と通常価格からの値下げ額を合算し、従来の重複分を除いたものです。顧客向けの節約額を示す唯一の数値です。返品行があっても`0`未満にはなりません。",
       sample: [{ k: 'total_saved', v: '10.28' }, { k: 'total_saved_display', v: '"$10.28"', str: true }],
     },
     {
@@ -578,7 +578,7 @@ import { ReceiptAnatomy, PriceFlow, FieldIndex, Recipes, Recipe } from '@site/sr
       desc: "合計から払い戻し額を引いた値で、下限はゼロです。払い戻しがない場合は `0` になるため、`refund_total` を表示条件に使用してください。",
       sample: [{ k: 'net_total', v: '52.72' }, { k: 'net_total_display', v: '"$52.72"', str: true }],
     },
-    { name: 'total_qty', type: 'number', desc: "商品明細の数量の合計。", sample: [{ k: 'total_qty', v: '4' }] },
+    { name: 'total_qty', type: 'number', desc: "明細数量の合計です。返品行の負の数量を差し引いた正味数になります。", sample: [{ k: 'total_qty', v: '4' }] },
     { name: 'line_count', type: 'number', desc: "商品明細の行数。", sample: [{ k: 'line_count', v: '3' }] },
   ]}
 />

@@ -47,6 +47,15 @@ function asciiUnpairedParens(source, text) {
   return chars.join('');
 }
 
+function boldLabels(text) {
+  const labels = new Set();
+  for (const match of text.matchAll(/\*\*([^*\n]+?)\*\*/g)) {
+    const label = match[1].trim();
+    if (/[A-Za-z]/.test(label)) labels.add(label);
+  }
+  return [...labels];
+}
+
 function applyResults({ rootDir, plan, results }) {
   const state = readState(rootDir);
   const previousTargets = new Set(Object.keys(state));
@@ -66,6 +75,15 @@ function applyResults({ rootDir, plan, results }) {
     const parsed = kind === 'mdx' ? parseDocsMdxUnits(source, english) : null;
     const units = kind === 'mdx' ? parsed.units : parseJsonUnits(english);
     const translations = new Map(Object.entries(reused ?? {}).map(([index, text]) => [Number(index), text]));
+    const pageTranslatedLabels = new Set();
+    if (kind === 'mdx') {
+      for (const [index, text] of translations) {
+        if (!units[index]) continue;
+        for (const label of boldLabels(decodeDocsUnitSource(parsed, units[index]))) {
+          if (!text.includes(`**${label}**`)) pageTranslatedLabels.add(label);
+        }
+      }
+    }
     const accepted = {};
     const hashes = units.map(unit => unitHash(kind === 'mdx' ? unitKey(unit, decodeDocsUnitSource(parsed, unit)) : ['json', unit.key, '', unit.source].join('\u0000')));
     const keys = attemptKeys(hashes);
@@ -99,6 +117,8 @@ function applyResults({ rootDir, plan, results }) {
           ...validateProtectedTermsInText(decoded, text, target)];
         reasons.push(...new Set(issues.filter(issue => STRUCTURAL_ISSUE_CODES.has(issue.code)).map(issue => issue.code)));
         reasons.push(...findRenderIssues(decoded, text));
+        const kept = boldLabels(decoded).filter(label => pageTranslatedLabels.has(label) && text.includes(`**${label}**`));
+        if (kept.length) reasons.push(`page_label_untranslated (${kept.join(', ')})`);
       } else {
         const sourcePlaceholders = (decoded.match(/\{[^{}]*\}/g) ?? []).sort();
         const translatedPlaceholders = (text.match(/\{[^{}]*\}/g) ?? []).sort();
