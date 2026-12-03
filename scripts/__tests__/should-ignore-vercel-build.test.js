@@ -19,4 +19,20 @@ describe('shouldIgnoreVercelBuild', () => {
   it('allows Vercel builds when Vercel does not provide a branch name', () => {
     expect(shouldIgnoreVercelBuild({})).toBe(false);
   });
+
+  it('skips previews authored by wcpos-mini[bot] and nothing else (env x author x branch)', () => {
+    const cases = [
+      ['production', 'wcpos-mini[bot]', 'main', false],
+      ['production', 'kilbot', 'main', false],
+      ['production', 'wcpos-mini[bot]', 'docs-translate/20261203-091200', true],
+      ['production', 'kilbot', 'docs-translate/20261203-091200', true],
+      ['preview', 'wcpos-mini[bot]', 'fix/some-branch', true],
+      ['preview', 'kilbot', 'fix/some-branch', false],
+      ['preview', 'wcpos-mini[bot]', 'docs-translate/20261203-091200', true],
+      ['preview', 'kilbot', 'docs-translate/20261203-091200', true],
+    ];
+    for (const [VERCEL_ENV, VERCEL_GIT_COMMIT_AUTHOR_LOGIN, VERCEL_GIT_COMMIT_REF, expected] of cases) {
+      expect(shouldIgnoreVercelBuild({ VERCEL_ENV, VERCEL_GIT_COMMIT_AUTHOR_LOGIN, VERCEL_GIT_COMMIT_REF })).toBe(expected);
+    }
+  });
 });
