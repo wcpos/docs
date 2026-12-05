@@ -1,0 +1,224 @@
+---
+title: Gift Cards and Store Credit
+slug: /sell/gift-cards-and-store-credit
+sidebar_label: Gift Cards and Store Credit
+description: "Take a PW gift card or Smart Coupons store credit at the till with WCPOS Pro 2.1.0: applying it, part payments, the receipt, how the order looks in WP Admin, and what cancels and refunds give back."
+---
+
+import LinkCards from '@site/src/components/LinkCards';
+import LinkCard from '@site/src/components/LinkCard';
+
+A customer wants to pay with a gift card or with store credit from your website. With WCPOS Pro 2.1.0, the till takes it straight from the plugin that keeps the balance, and the order ends up exactly as if the customer had used the card online.
+
+This page is for the owner who sets it up and the cashier who takes the card. It covers two plugins:
+
+- **PW WooCommerce Gift Cards**: the customer gives you a gift card number.
+- **Smart Coupons** by StoreApps: the customer gives you a store credit code (a gift certificate, a store credit coupon).
+
+:::warning Partial refunds don't go back on the card
+Only cancelling the order or refunding it in full puts the gift card or store credit back. A partial refund gives back money only. Read [Cancels and refunds](#cancels-and-refunds) before you refund one of these orders.
+:::
+
+{/* SPEC-ONLY: native-shape-decisions-2026-12-05 §2–§3; pro-p6-route-shapes "Revision, 5 Dec evening" — the till side and the native order shape are not merged yet; confirm every section against merged code */}
+
+## What you need {#what-you-need}
+
+- **WCPOS Pro 2.1.0** on your store, with the free WCPOS plugin at the matching version. Taking a gift card or store credit at the till is a Pro feature.
+- **The till app from the 2.1.0 release.** {/* SPEC-ONLY: app lane "T1–T7 + stored_value tender" (train-2-1-0/lanes-app-2026-12-05.md), not merged — confirm the app version number */}
+- **One of the two plugins, active on your store.** WCPOS 2.1.0 is built and checked against PW WooCommerce Gift Cards 2.57 and Smart Coupons 9.77. {/* SPEC-ONLY: L6-roundtrip-script.md "Where things are" */}
+- **A connection to your store.** The till asks your store for the balance every time, so a card can't be taken offline.
+
+There's nothing to switch on in WCPOS. WCPOS Pro picks up the gift card or store credit plugin when it's active.
+
+{/* SPEC-ONLY: Pro Smart_Coupons/Adapter.php:103-112 on feat/stored-value-quote-confirm (registers when the plugin is active and the old extension is not); PW adapter is lane L3, not on a branch I read */}
+
+<details>
+<summary>Smart Coupons and the old WCPOS StoreApps Smart Coupons extension</summary>
+
+Before 2.1.0, store credit needed the separate [WCPOS StoreApps Smart Coupons](../extensions/storeapps-smart-coupons.mdx) extension and the **Store checkout** tab. WCPOS Pro 2.1.0 has that built in.
+
+While the old extension is still active, WCPOS Pro doesn't take Smart Coupons store credit at the till, and WP Admin shows a notice saying so. Deactivate the old extension in **Plugins** to use the one built into WCPOS Pro.
+
+{/* SPEC-ONLY: #917 row 7, Paul's — notice text from Pro Smart_Coupons/Adapter.php:103-112, :131-136 on feat/stored-value-quote-confirm (f7b2db6) */}
+
+</details>
+
+<details>
+<summary>If your store's plugins are older than 2.1.0</summary>
+
+A 2.1.0 till signed in to a store with an older WCPOS Pro keeps working the old way: Smart Coupons store credit goes on the **Store checkout** tab with the old extension, as in [Smart Coupons](../extensions/storeapps-smart-coupons.mdx#at-the-till). Update WCPOS and WCPOS Pro to 2.1.0 to use what this page describes.
+
+{/* SPEC-ONLY: pro-p6-route-shapes "GET /pos/contract": a plugin without Pro's host answers 404, so the till keeps today's path */}
+
+</details>
+
+## At the till {#at-the-till}
+
+{/* SPEC-ONLY: native-shape-decisions §2 ("the till always presents a tender"); pro-p6-route-shapes quote/confirm; no till code yet */}
+{/* SHOT: the cart with a gift card applied, shown as a tender line "Gift card 7.00" with the amount left to pay; Cashier role; POS cart and checkout */}
+
+1. Build the cart as usual.
+2. Enter the gift card number or the store credit code: type it or scan it. The till checks it with your store.
+
+{/* SPEC-ONLY: CASHIER-WALKTHROUGH "How to read it" (typed or scanned number); pro-p6-route-shapes coupon-type descriptor routes SC codes to quote — where the till takes a PW card number is not in any source */}
+3. The card shows as a payment line, for example **Gift card 7.00**, and the amount left to pay drops by that much.
+4. Take the rest with cash, card or any other payment method, as usual.
+
+The card's amount comes off the **amount due**, not off the price of the items. On the order it's the plugin's own line, as online; on the till and the receipt it reads as a payment.
+
+### When the card doesn't cover the whole sale {#part-payment}
+
+The till takes what's on the card, up to what the sale costs. A 7.00 card on a 9.00 sale takes 7.00, and you collect the other 2.00 another way. A card worth more than the sale pays the whole sale, and the rest stays on the card. The card never takes the order below zero.
+
+### When the cart changes {#cart-changes}
+
+Before you take payment, the till keeps the card's amount in step with the cart. Add an item and a card with balance left takes more; remove one and it takes less. If the total moved while the till was checking, the store refuses the old figure, so the till never takes more than the sale costs.
+
+Once the till has confirmed the card with your store, the card's balance has already gone down. To change the cart after that, the card comes off the sale first and its value goes back on the card; then apply it again. Once any other payment has been taken toward the rest, the card can't come off the sale.
+
+{/* SPEC-ONLY: pro-p6-route-shapes — quote "follow" mode, 409 quote_changed, unconfirm refused with tender_taken; native-shape-answer §1 (host debits at confirm) */}
+
+### Removing the card or voiding the sale {#remove-or-void}
+
+Before payment, taking the card off the sale or [voiding the order](../pos/cart/order-actions.mdx#void) puts its full value back on the card straight away. The order isn't cancelled and no email goes to the customer.
+
+{/* SPEC-ONLY: pro-p6-route-shapes "unconfirm and void" (revision): remove the line, credit back through the plugin's API, no status change; native-shape-decisions §3 row 11 */}
+
+### When the till won't take a card {#refused}
+
+The till says why, and nothing comes off the card. The till's exact wording comes with the 2.1.0 app.
+
+{/* SPEC-ONLY: pro-p6-route-shapes refusal codes (instrument_not_found, instrument_unusable, insufficient_balance, held_elsewhere, instrument_busy, currency_mismatch); till message text not written yet */}
+
+<details>
+<summary>The card or code isn't found</summary>
+
+Your store has no gift card with that number, or no store credit with that code. Check the number with the customer and type it again.
+
+</details>
+
+<details>
+<summary>The card can't be used</summary>
+
+The card exists, but the gift card or store credit plugin won't let it be spent. Ask the customer for another way to pay. You can check the card in the plugin's own screens in WP Admin.
+
+</details>
+
+<details>
+<summary>Not enough left on the card</summary>
+
+The card no longer has the amount the till asked for, for example because the customer spent some online at the same time. Nothing comes off the card. Apply it again so the till reads the new balance, and take the rest another way.
+
+</details>
+
+<details>
+<summary>The card is in use on another sale</summary>
+
+When a till checks a card, it reserves the amount for that sale for up to 10 minutes, so two sales can't spend the same balance. Finish or void the other sale, or wait for the reservation to run out, then try again.
+
+{/* SPEC-ONLY: Holds.php TTL 600 on feat/stored-value-quote-confirm; #917 row 10, Paul's */}
+
+</details>
+
+<details>
+<summary>The store is busy with the card</summary>
+
+The card is being updated at that moment, by another till or by your website. Try again in a moment.
+
+</details>
+
+<details>
+<summary>The till is offline</summary>
+
+A gift card or store credit always needs a connection to your store. Take another payment, or wait until the till is back online and apply the card then. See [Offline Mode](../getting-started/offline.mdx#what-requires-a-connection).
+
+</details>
+
+## On the receipt {#receipt}
+
+The card prints as a payment line with its amount, next to the cash or card that paid the rest, for example **Gift card 7.00**. The items and their prices print as usual.
+
+{/* SPEC-ONLY: native-shape-answer §4 ("present it as a tender only on the till and the receipt") — whether the balance left prints is not in any source; do not promise it */}
+{/* SHOT: a receipt with a gift card payment line and a cash line for the rest; Standard Receipt */}
+
+To tell a customer what's left on their card, look the card up in the plugin in WP Admin, as below.
+
+## In WP Admin {#wp-admin}
+
+A till order with a gift card or store credit is stored the plugin's own way, the same as an online order. Nothing WCPOS-specific is added that you need to read.
+
+{/* SPEC-ONLY: native-shape-decisions §2 (order_shape reduces_total / coupon_line) and §3 rows 3 and 6; desk ruling 5 Dec (row 12, the plugin's own shape) */}
+{/* SHOT: WP Admin order screen for a till order paid partly by a PW gift card, showing the gift card line and the lowered total; Administrator; WooCommerce → Orders */}
+
+| | PW WooCommerce Gift Cards | Smart Coupons |
+|---|---|---|
+| **On the order screen** | PW's own gift card line, with the card number and amount. It lowers the order total. | A coupon line with the store credit code, as for an online order. It counts in the order's discount. |
+| **Order total** | The amount after the card, so 2.00 for a 9.00 sale paid 7.00 by card. | The amount after the credit. |
+| **Payment method** | Whatever paid the rest, such as cash. | Whatever paid the rest. |
+| **Tax** | Unchanged: the card comes off after tax. | Lowered if Smart Coupons is set to apply credit before tax, as online. |
+| **The card's own history** | PW's activity for that card shows the amount used, in PW's own note format. | The store credit coupon's amount, in **Marketing → Coupons**, is the balance left. |
+
+The cash drawer counts only the money part. A 9.00 sale paid 7.00 by gift card and 2.00 in cash adds 2.00 to the drawer.
+
+{/* SPEC-ONLY: native-shape-answer §1 ("Till takings: the drawer counts only the money part"), §3 online column; pro-p6-route-shapes revision (SC tax drops when applied before tax) */}
+
+### Online orders and till orders are interchangeable {#interchangeable}
+
+Because both are stored the plugin's way, either kind can be handled in either place:
+
+- A till order can be viewed, cancelled and refunded in **WP Admin → WooCommerce → Orders**, like any online order.
+- An online order paid partly by a gift card or store credit can be opened at the till. The till shows the card as a payment line, so the lines add up to the total.
+
+{/* SPEC-ONLY: pro-p6-route-shapes "Order documents" (read-only stored_value field on wc/v3 and wcpos/v2) */}
+
+## Cancels and refunds {#cancels-and-refunds}
+
+After the sale is paid, cancels and refunds are ordinary WooCommerce ones. WCPOS doesn't move the card's value itself: the gift card or store credit plugin does, exactly as it does for its online orders.
+
+| What happens to the order | What goes back on the card |
+|---|---|
+| Cancelled | The whole amount the card paid |
+| Refunded in full (the order's status becomes **Refunded**) | The whole amount the card paid |
+| Failed | The whole amount the card paid |
+| A partial refund | **Nothing.** The refund is money only |
+
+{/* SPEC-ONLY: native-shape-decisions §2 (restore plugin_status, partial_refund none) and §3 row 6; native-shape-answer §2; pro-p6-route-shapes "After the till's order is paid" */}
+
+A refund can only give back money, up to the order's total, which is already the amount after the card. In the 9.00 example, the most you can refund in money is the 2.00 paid in cash. The 7.00 goes back on the card only if the order is cancelled or ends up fully refunded.
+
+<details>
+<summary>Several partial refunds that add up to the whole order</summary>
+
+WooCommerce marks an order **Refunded** once all of its money has been refunded, whether in one go or in several. When the last partial refund takes the order to **Refunded**, the plugin puts the card's whole amount back then.
+
+{/* SPEC-ONLY: native-shape-answer §2 ("Woo sets it once the money part is fully refunded") */}
+
+</details>
+
+<details>
+<summary>The till's refund screen</summary>
+
+When you refund at the till, the card shows on the refund screen as a line such as **Gift card 7.00 — returned on cancel or full refund only**. There's nothing to enter for it: the till has no way to send part of a card's value back.
+
+{/* SPEC-ONLY: pro-p6-route-shapes revision ("There is no stored-value refund route. The till's refund screen shows …") */}
+{/* SHOT: the till's refund screen for an order paid partly by gift card, with the gift card line and its note; Cashier role */}
+
+</details>
+
+See [Refund Rules](../orders/refunds.mdx) for refunds in general.
+
+## Not in 2.1.0 {#not-supported}
+
+- **Other gift card, wallet and points plugins.** 2.1.0 takes PW WooCommerce Gift Cards and Smart Coupons only. TeraWallet wallets and Points and Rewards aren't supported. A developer can connect another plugin: see [Stored-value adapters](/developers/stored-value-adapters). {/* SPEC-ONLY: cashier-permissions spec §3 "Reserved" (wallets and points not in the first stored-value release); lanes-2026-12-05 (adapters L3 PW, L4 SC only); #917 row 4, Paul's */}
+- **Spending a customer's balance without the card or code.** The customer has to give you the card number or the store credit code. {/* SPEC-ONLY: cashier-permissions spec §3 "Reserved", redeem_woocommerce_pos_stored_value */}
+- **Paying a booking's deposit or later balance at the till.** {/* SPEC-ONLY: PAUL-ANSWERS.md #3 */}
+- **Taking a card offline.** See [When the till won't take a card](#refused).
+
+## Related Documentation {#related-documentation}
+
+<LinkCards>
+  <LinkCard to="/sell/cart/apply-coupon" title="Apply a Coupon" description="Put one of your store's coupons on a sale" />
+  <LinkCard to="/manage-store/orders/refund-rules" title="Refund Rules" description="Refund an order in full or in part, and where the money goes" />
+  <LinkCard to="/manage-store/coupons/smart-coupons" title="Smart Coupons" description="The older extension for Smart Coupons store credit, before WCPOS Pro 2.1.0" />
+  <LinkCard to="/developers/stored-value-adapters" title="Stored-value adapters" description="For developers: connect another gift card or store credit plugin" />
+</LinkCards>
