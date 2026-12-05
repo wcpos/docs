@@ -1,0 +1,212 @@
+---
+title: Data a Role Can't See
+slug: /manage-store/staff-permissions/hidden-data
+sidebar_label: Data a Role Can't See
+description: "Hide cost, profit and margin, customer contact details or other cashiers' sales from a role: what the cashier no longer sees, what your store still records, and what changes on the till."
+---
+
+import LinkCards from '@site/src/components/LinkCards';
+import LinkCard from '@site/src/components/LinkCard';
+
+From WCPOS 2.1.0, four permissions on the **Access** screen control what a role can *see*, not what it can do. Switch one off and your store stops sending that data to the role's tills. The till can't show what it never receives.
+
+Something missing from your till? See [If something goes wrong](#goes-wrong).
+
+| Permission | Group on the Access screen | Switched off, the role's tills don't get |
+| --- | --- | --- |
+| **See cost, profit and margin** | Products | Product cost, so no cost, profit or margin anywhere in the POS |
+| **See customer contact details** | Customers | Customers' email, phone and addresses |
+| **See other cashiers' sales** | After the sale | Any sale the cashier didn't ring up and isn't assigned to |
+| **See other stores' sales** (WCPOS Pro) | After the sale | Sales from stores other than the one the till is in |
+
+{/* SPEC-ONLY: spec §3, §9, §10 (roadmap#626, #631, #632, #633) — the last three rows and See expected cash are not merged; their labels, groups and default grants (assumed to follow the merged grant for cost: every role holding access_woocommerce_pos, Activator::grant_introduced_capabilities) need confirming against merged code */}
+
+A fifth, **See expected cash**, decides whether a cashier counts the drawer blind. Unlike the four, it starts on only for roles that had **Reports** before 2.1.0: see [See expected cash](#expected-cash).
+
+All four start switched on for every role that can use the POS. Nothing changes in your store until you switch one off. You change them per role on the **Access** screen, in **WP Admin > POS > Settings**: see [Staff Permissions](/manage-store/staff-permissions).
+
+If WCPOS is deactivated and activated again, **See cost, profit and margin** is switched back on for every role that can use the POS, even where you had switched it off. Check the **Access** screen after reactivating.
+{/* CODE-VS-SPEC: Free next Activator.php:115-133,150-153,186-195 (activation runs a full role sync; the guard at :160-168 runs on upgrade only); conflicts with spec §2 rule 4 — reported to the plugin lane 5 Dec; drop this paragraph if the plugin fixes it */}
+
+<details>
+<summary>A user given POS access on their own account, not through a role</summary>
+
+The update grants these permissions to roles only. If a role-editor plugin gave someone **Use the POS** on their own account rather than through their role, they don't get the new permissions, so their till hides that data. Give them the permissions the same way, or move them to a role that has them.
+
+</details>
+
+:::tip Your store enforces these
+The till hiding the data is only the visible half. Your store itself leaves the data out of everything it sends to that role's tills, so no screen, export or printout in the POS can show it. For the difference between this and a setting that is only hidden at the till, see [Enforced or hidden](/manage-store/staff-permissions/enforced-or-hidden).
+:::
+
+## Cost, profit and margin {#cost}
+
+**See cost, profit and margin** is in the **Products** group. Under it, the Access screen reads: *When off: your store stops sending cost, profit and margin to this role's tills.*
+
+Cost only exists if your store uses WooCommerce's Cost of Goods Sold. See [Products](../../products/index.mdx#cost-of-goods-sold).
+
+{/* SHOT: Access screen, Cashier role, Products group with See cost, profit and margin switched off and its "When off" line showing */}
+
+### What the cashier no longer sees {#cost-at-the-till}
+
+With the permission off, cost, profit and margin are gone from the till. Nothing takes their place: no empty column, no dash, no "hidden" label.
+
+- **Products screen**: the **Cost of Goods Sold** column is gone, so the cashier can't read or change a cost there.
+- **Product panel at the till**: the **Cost of Goods Sold** column is gone from the table, and from variation rows. In **Grid**, tiles don't show cost, and the tile settings have no cost switch.
+- **Reports**: the Top products, Sales by category and Sales by brand panels lose their **Cost**, **Profit** and **Margin %** columns. Exporting a panel as CSV or printing it leaves them out too.
+- **The Brands card** in Reports shows only when your products carry brands. Cost alone no longer brings it up.
+
+The cashier's own display settings are kept as they were. Switch the permission back on and their cost column or tile field comes back as they had it.
+
+{/* SHOT: Products screen at the till, Cashier role without See cost, profit and margin: the product table with no Cost of Goods Sold column */}
+{/* SHOT: Reports, Top products panel, Cashier role without See cost, profit and margin: no Cost, Profit or Margin % columns */}
+
+### What your store does {#cost-in-the-store}
+
+Your store never sends cost to that role's tills, ignores any cost the role sends from them, and still records cost on the role's sales. Anyone who can see cost sees it on those sales, like any other.
+
+<details>
+<summary>How your store keeps cost out, and still records it</summary>
+
+- **It leaves cost out of everything it sends to that role**: products, variations, orders, order lines and refunds, both when the till fetches them and in the reply after the till saves something.
+- **It ignores a cost sent by that role.** If such a cashier's till tries to set a product's cost, the rest of the change is saved and the cost stays as it was. The same goes for a cost sent on a custom line, or on a line whose product was deleted.
+- **It still records cost on that cashier's sales.** WooCommerce takes each line's cost from the product when the sale is saved, edited or refunded. Your store reads the cost to do that; it just doesn't send it to the till.
+
+</details>
+
+<details>
+<summary>Where switching it off doesn't reach</summary>
+
+The permission covers the POS: the till, and any request signed in through the POS. It doesn't change WP Admin. Anyone with this role who can open WooCommerce's product or order screens in WP Admin still sees cost there.
+
+</details>
+
+## A sale's cost isn't frozen {#historical-cost}
+
+A sale's recorded cost is not frozen. Every time WooCommerce works out a sale's totals again, it costs each line again at its product's **current** cost, not the cost on the day of the sale. A line whose product was deleted keeps the cost it had. So the profit on an old sale can change if you change a product's cost and the sale is later edited or refunded.
+
+This is how WooCommerce works, with or without WCPOS. WCPOS 2.1.0 doesn't promise the cost a sale had when it was rung up, and switching **See cost, profit and margin** off doesn't change this either way.
+
+<details>
+<summary>An example: a refund after a cost change</summary>
+
+You sell a mug that costs you 6.42, and the sale records a cost of 6.42. Next month your supplier puts the price up and you change the mug's cost to 10.00. Then the customer brings the mug back and you refund it. The refund costs the sale again, so the mug's line on the sale now records 10.00, not 6.42.
+
+</details>
+
+<details>
+<summary>What makes WooCommerce cost a sale again</summary>
+
+- reopening a completed sale and editing it
+- changing a line, or changing the customer's address on an open or reopened sale
+- applying a coupon again
+- adding or changing a tip, so the total is worked out again
+- every refund
+
+</details>
+
+{/* Code: wc_create_refund recosts the whole order (WC 11.4 wc-order-functions.php:771-773; class-wc-order-item-product.php:649-657); a deleted product's line keeps its cost (class-wc-order-item.php:530-537); Free next applies an address-only change to a paid sale without recalculating (Order_Writer.php:297-305,733-740) — spec §5 lists the address edit without that limit */}
+
+## When you change a permission: the reset {#reset}
+
+A till learns about a change at its next sync. To check at once, the cashier opens **Store health** and, under **Permissions**, presses **Refresh permissions**.
+
+<details>
+<summary>How the till notices, and what an offline till does</summary>
+
+Each sync tells the till whether the cashier's permissions changed, and it reads them again from your store when they have. A till that is offline keeps the last permissions it knew, with no time limit; your store still checks everything it sends when it reconnects.
+
+</details>
+
+{/* SHOT: Store health, Permissions panel with the Refresh permissions button and the line "Permissions updated: 0 granted, 1 removed." */}
+
+{/* SPEC-ONLY: spec §5 "The reset", §9, §10; roadmap#624 part 2 — the app does not reset yet on origin/next; confirm this list and table against merged code */}
+
+When one of the four permissions at the top of this page changes for the signed-in cashier, either way, their till downloads the data it affects again. Sales not yet sent go first, so nothing unsent is lost.
+
+<details>
+<summary>What the till throws away and downloads again</summary>
+
+The till resets the data the change affects:
+
+1. Sales not yet sent to your store go first. Nothing unsent is lost.
+2. The till then throws away its copy of the affected data, and everything built from it, such as search results and report figures.
+3. It downloads that data again, as your store now sends it to this cashier.
+
+| Permission changed | Data downloaded again |
+| --- | --- |
+| **See cost, profit and margin** | Products, variations and orders |
+| **See customer contact details** | Customers and orders |
+| **See other cashiers' sales**, **See other stores' sales** | Orders |
+
+</details>
+
+Each cashier has their own copy of your store's data on each device. Resetting one cashier's data never touches another cashier's, even on a shared till.
+
+## Customer contact details {#customer-details}
+
+{/* SPEC-ONLY: spec §10, roadmap#633 — not merged; confirm every line of this section against merged code */}
+
+**See customer contact details** is in the **Customers** group. Switch it off and your store keeps customers' email addresses, phone numbers and billing and shipping addresses away from that role, in the customer list and on orders.
+
+The cashier can still sell to a named customer:
+
+- **They pick the customer by name.** The contact details aren't on the till.
+- **Your store fills in the billing and shipping address** from the customer's account when the sale is saved. The order in WP Admin has the full address.
+- **Your store sends emailed receipts itself**, so the customer still gets one, though the till never had the address.
+- **A cashier whose role can add a customer** types the new customer's details once, when they add them, and doesn't see them again.
+
+## Only your own sales {#own-sales}
+
+{/* SPEC-ONLY: spec §9, roadmap#631 and #632 — not merged; confirm every line of this section against merged code */}
+
+**See other cashiers' sales** is in the **After the sale** group. Switch it off and a cashier with that role sees only their own sales.
+
+**Their own sales** are those they rang up, and those they are currently assigned to. A sale reassigned to someone else stays visible to the cashier who rang it up.
+
+Every place a sale can be reached is narrowed the same way: the orders list, Reports, receipts and reprints, and emailing a receipt. Your store refuses any change, payment or refund on a sale outside the cashier's own, as if it didn't exist.
+
+{/* SPEC-ONLY: inferred from spec §9's definition of own — confirm that online-shop orders and open sales parked by another cashier are outside the scope */}
+
+That includes sales nobody rang up at the till, such as orders from your online shop, and an open sale another cashier parked.
+
+:::warning Returns need someone who can see the sale
+There is no exception for looking up a sale. A cashier without this permission can't find another cashier's sale, so they can't refund it either. If a customer brings back something another cashier sold, someone whose role has **See other cashiers' sales**, such as a shop manager, does the refund. Either a role can look up past sales and take returns, or it can't.
+:::
+
+The register's figures aren't part of this. The X-report and the closure still count every sale on the register. Who sees those is set by **See expected cash** and **Reports**.
+
+:::info With WCPOS Pro
+**See other stores' sales** works the same way, by store: switched off, a cashier sees only sales from the store their till is in.
+:::
+
+## See expected cash: the blind count {#expected-cash}
+
+{/* SPEC-ONLY: spec §3 "See expected cash" split, roadmap#626 — not merged; confirm against merged code */}
+
+**See expected cash**, in the **Cash** group, shows the cashier what the drawer should hold. Switch it off and they count blind, with no expected cash and no difference on screen: see [Close the Register](../../pos/reconciliation.mdx#count).
+
+Until 2.1.0 a cashier counted blind when their role didn't have **Reports**. After the update, every role that had **Reports** gets **See expected cash**, and a role that didn't still counts blind. From then on you can switch the two separately. Where another page says a cashier without **Reports** counts blind, it describes WCPOS before 2.1.0.
+
+## If something goes wrong {#goes-wrong}
+
+**The cost column, or a report's Profit and Margin % columns, are gone.** Your role doesn't have **See cost, profit and margin**. If you should see cost, ask an administrator to switch it on for your role on the **Access** screen.
+
+**An administrator switched a permission back on, but your till hasn't changed.** The till picks up the change at its next sync. To check at once, open **Store health** and, under **Permissions**, press **Refresh permissions**. If it says "Offline. The last known permissions are kept.", the till picks up the change when it reconnects.
+
+**The profit on an old sale changed.** The sale was edited or refunded after the product's cost changed. See [A sale's cost isn't frozen](#historical-cost).
+
+{/* SPEC-ONLY: spec §9 "own-sales scope", §10 — not merged; confirm these two entries against merged code */}
+
+**You can't find a sale to refund it.** Someone else rang it up, and your role doesn't have **See other cashiers' sales**. Ask someone whose role has it, such as a shop manager, to do the refund.
+
+**The customer's email isn't on the till.** Your role doesn't have **See customer contact details**. You can still send the emailed receipt: your store sends it to the address on the customer's account.
+
+## Related Documentation {#related-documentation}
+
+<LinkCards>
+  <LinkCard title="Staff Permissions" to="/manage-store/staff-permissions" description="Choose what each role can do and see on the Access screen." />
+  <LinkCard title="Enforced or hidden" to="/manage-store/staff-permissions/enforced-or-hidden" description="Which permissions your store enforces and which are only hidden at the till." />
+  <LinkCard title="Reports" to="/manage-store/reports" description="Cost, profit and margin in the sales panels." />
+  <LinkCard title="Close the Register" to="/sell/close-register" description="Count the drawer, with or without the expected cash." />
+</LinkCards>
