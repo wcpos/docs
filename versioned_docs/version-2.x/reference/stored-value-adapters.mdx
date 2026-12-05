@@ -154,11 +154,9 @@ Both values need `credit()`: an unconfirm or a void before the order is paid alw
 
 How the two plugins WCPOS Pro supports are declared, next to a new plugin that has no order record of its own:
 
-| Field | PW Gift Cards | Smart Coupons | A new plugin |
-|---|---|---|---|
-| `order_shape` | `reduces_total` | `coupon_line` | `payment` |
-| `movements.restore` | `plugin_status` | `plugin_status` | `host_call` |
-| `partial_refund` | `none` | `none` | `proportional` |
+- **PW Gift Cards** — `order_shape: reduces_total` · `restore: plugin_status` · `partial_refund: none`
+- **Smart Coupons** — `order_shape: coupon_line` · `restore: plugin_status` · `partial_refund: none`
+- **A new plugin** — `order_shape: payment` · `restore: host_call` · `partial_refund: proportional`
 
 {/* SPEC-ONLY: native-shape-decisions-2026-12-05.md §2 table. On origin/feat/stored-value-quote-confirm the Smart Coupons adapter still declares payment / host_call (Smart_Coupons/Adapter.php:43-54) and there is no PW adapter — confirm against merged code */}
 
@@ -166,7 +164,7 @@ PW Gift Cards and Smart Coupons keep their own way: the order carries their own 
 
 ### Skeleton for a new plugin {#skeleton}
 
-The manifest for the right-hand column:
+The manifest for **A new plugin**:
 
 ```php
 function acme_gift_cards_pos_manifest() {
@@ -261,7 +259,7 @@ The host calls `guard()` before your hooks run and calls the returned callable a
 
 ## Provider interfaces {#interfaces}
 
-All are in the namespace `WCPOS\WooCommercePOSPro\Stored_Value`. Implement the base interface and each one your declaration calls for.
+All are in the namespace `WCPOS\WooCommercePOSPro\Stored_Value`. Each one extends the base `Stored_Value_Provider`, so a class that implements Debit and Credit already implements the base. Implement each one your declaration calls for.
 
 | Interface | Methods | Needed when |
 |---|---|---|
@@ -277,7 +275,7 @@ All are in the namespace `WCPOS\WooCommercePOSPro\Stored_Value`. Implement the b
 
 ### The value objects {#value-objects}
 
-- **`Instrument`** — one balance. `id` is your own ID for the card or account. `kind` is `gift_card`, `store_credit`, `wallet` or `points`. `display` is the short name the cashier sees, for example **Gift card …1234**. `unit` is `currency`. `balance` is a `Money`, `currency` its currency code. `expires_at` and `customer_id` are optional.
+- **`Instrument`** — one balance. `id` is your own ID for the card or account. `kind` is `gift_card`, `store_credit`, `wallet` or `points`. `display` is the short name the cashier sees, for example **Gift card …1234**. `unit` is `currency`. `balance` is a `Money`, `currency` its currency code. `rate` is `null` for `currency`. The last two arguments, `expires_at` and `customer_id`, are optional.
 - **`Unusable`** — a card you found but that can't be used. `reason` is `expired`, `inactive`, `restricted`, `empty` or `wrong_currency`, with a `display`.
 - **`Money`** — an exact decimal amount and a currency. Build it with `Money::of( '7.00', 'USD' )` or `Money::zero( 'USD' )`, in the store's decimal places.
 - **`Movement`** — what the host is asking for. `key` is unique to this movement. `type` is `redeem`, `restore` or `revoke`. `sale_id` is the till's sale, `order_id` the order. `reverses_ref` is the reference of the movement being reversed, or `null`.
@@ -367,16 +365,17 @@ No. The list of codes is fixed by the contract, so the till always has a message
 
 When `register()` refuses, each error in `$result->errors` names the field at fault:
 
-- **`id`**, `invalid_manifest`: The ID is missing or empty, or, with params `duplicate`, already registered.
-- **`points`**, `invalid_manifest` or `capability_missing`, params `point`: `points` isn't a list of strings, or names a point other than `stored_value`.
-- **`providers.stored_value`**, `capability_missing`, params `feature: provider_factory`: You passed a closure or callable instead of an object.
-- **`stored_value`**, `method_missing`, params `interface: Stored_Value_Provider`: The provider doesn't implement the base interface.
-- **`stored_value`**, `invalid_manifest`: The `stored_value` block isn't an array.
-- **`stored_value.movements.redeem`**, `method_missing`, params `method: debit`: `redeem: host_call` without the Debit interface.
-- **`stored_value.movements.restore`**, `method_missing`, params `method: credit`: The Credit interface is missing.
-- **`stored_value.native_triggers`**, `method_missing`, params `method: guard`: `status` is listed without the Guard interface.
-- **`stored_value.<field>`**, `capability_missing`, params `value`: A declared field is missing or has a value 2.1.0 doesn't accept.
-- **`stored_value.recovery`**, `capability_missing`, params `needs: innodb` or `needs: ledger`: A table isn't InnoDB, or the host's ledger table couldn't be created.
+- **`id`** — code `invalid_manifest`. The ID is missing or empty. With params `duplicate`, it is already registered.
+- **`points`** — code `invalid_manifest`. `points` isn't a list of strings.
+- **`points`** — code `capability_missing` · params `point`. It names a point other than `stored_value`.
+- **`providers.stored_value`** — code `capability_missing` · params `feature: provider_factory`. You passed a closure or callable instead of an object.
+- **`stored_value`** — code `method_missing` · params `interface: Stored_Value_Provider`. The provider doesn't implement the base interface.
+- **`stored_value`** — code `invalid_manifest`. The `stored_value` block isn't an array.
+- **`stored_value.movements.redeem`** — code `method_missing` · params `method: debit`. `redeem: host_call` without the Debit interface.
+- **`stored_value.movements.restore`** — code `method_missing` · params `method: credit`. The Credit interface is missing.
+- **`stored_value.native_triggers`** — code `method_missing` · params `method: guard`. `status` is listed without the Guard interface.
+- **`stored_value.<field>`** — code `capability_missing` · params `value`. A declared field is missing or has a value 2.1.0 doesn't accept.
+- **`stored_value.recovery`** — code `capability_missing` · params `needs: innodb` or `needs: ledger`. A table isn't InnoDB, or the host's ledger table couldn't be created.
 
 ## What you need {#requirements}
 
