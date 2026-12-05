@@ -31,7 +31,7 @@ You need **WCPOS Pro 2.1.0**, one of the two plugins active on your store, and a
 1. Build the cart as usual.
 2. Enter the gift card number or the store credit code: type it or scan it. The till looks the card up with your store. Nothing comes off the card yet.
 3. The card shows as a payment line, for example **Gift card 7.00**, and the amount left to pay drops by that much.
-4. Go on to take payment. When you take the first payment, the till confirms the card with your store just before it, and the card's balance goes down then.
+4. Go on to take payment. Before the first payment, the till confirms the card with your store, and the card's balance goes down then.
 5. Take the rest with cash, a bank card or any other payment method, as usual.
 
 {/* SPEC-ONLY: CASHIER-WALKTHROUGH "How to read it" (typed or scanned number); pro-p6-route-shapes coupon-type descriptor routes SC codes to quote — where the till takes a PW card number is not in any source */}
@@ -46,11 +46,15 @@ The till takes what's on the card, up to what the sale costs. A 7.00 card on a 9
 
 ### When the cart changes {#cart-changes}
 
-There are three points in a sale, and each has its own rule:
+Until the till confirms the card (step 4 above), you can change the cart freely. The card's amount follows the cart: add an item and a card with balance left takes more; remove one and it takes less.
 
-- **Before you go to take payment:** change the cart freely. The card's amount follows the cart: add an item and a card with balance left takes more; remove one and it takes less.
-- **After the till has confirmed the card (step 4), but before any payment has gone through:** the card's balance has already gone down. To change the cart, take the card off the sale (what it took goes back on the card), change the cart, then enter the card again.
-- **Once a payment has gone through:** the card can't come off the sale.
+Once the till has confirmed the card, the card's balance has already gone down. To change the cart then:
+
+1. Take the card off the sale. Its full value goes back on the card.
+2. Change the cart.
+3. Enter the card again.
+
+Once any other payment has been taken toward the rest, the card can't come off the sale.
 
 <details>
 <summary>If the total changes while the till is checking the card</summary>
@@ -63,7 +67,7 @@ The store refuses a figure worked out for an older total, so the card never pays
 
 ### Removing the card or voiding the sale {#remove-or-void}
 
-Before any payment has gone through, taking the card off the sale or [voiding the order](../pos/cart/order-actions.mdx#void) puts back on the card whatever the till took from it, straight away. The order's status doesn't change: it isn't cancelled.
+Before payment, taking the card off the sale or [voiding the order](../pos/cart/order-actions.mdx#void) puts its full value back on the card straight away. The order isn't cancelled and no email goes to the customer.
 
 {/* SPEC-ONLY: pro-p6-route-shapes "unconfirm and void" (revision): remove the line, credit back through the plugin's API, no status change; native-shape-decisions §3 row 11 */}
 
@@ -77,7 +81,7 @@ When the till won't take a card, it says why, and nothing comes off the card.
 
 **The card can't be used.** Ask the customer for another way to pay. The card exists, but your store won't let it be spent. A manager can check the card in [WP Admin](#wp-admin).
 
-**Not enough left on the card.** Enter the card again so the till reads its new balance, and take the rest another way. When the till went to confirm the card, the balance had gone down since it was looked up, for example because the customer spent some online at the same time. Nothing came off the card.
+**Not enough left on the card.** Apply the card again so the till reads its new balance, and take the rest another way. When the till went to confirm the card, the balance had gone down since it was looked up, for example because the customer spent some online at the same time. Nothing came off the card.
 
 **The card is in use on another sale.** Finish or void the other sale, or wait up to 10 minutes, then try again.
 
@@ -104,57 +108,6 @@ The card prints as a payment line with its amount, next to the cash or bank card
 {/* SHOT: a receipt with a gift card payment line and a cash line for the rest; Standard Receipt */}
 
 To tell a customer what's left on their card, ask a manager to look the card up in [WP Admin](#wp-admin).
-
-## Cancels and refunds {#cancels-and-refunds}
-
-:::warning Partial refunds don't go back on the card
-Only cancelling the order or refunding it in full puts the gift card or store credit back. A partial refund gives back money only.
-:::
-
-After the sale is paid, cancels and refunds are ordinary WooCommerce ones. WCPOS doesn't move the card's value itself: the gift card or store credit plugin does, exactly as it does for its online orders.
-
-| What happens to the order | What goes back on the card |
-|---|---|
-| Cancelled | The whole amount the card paid |
-| Refunded in full (the order's status becomes **Refunded**) | The whole amount the card paid |
-| Failed | The whole amount the card paid |
-| A partial refund | **Nothing.** The refund is money only |
-
-{/* SPEC-ONLY: native-shape-decisions §2 (restore plugin_status, partial_refund none) and §3 row 6; native-shape-answer §2; pro-p6-route-shapes "After the till's order is paid" */}
-
-A refund can only give back money, up to the order's total, which is already the amount after the card. In the 9.00 example, the most you can refund in money is the 2.00 paid another way. The 7.00 goes back on the card only if the order is cancelled or ends up fully refunded.
-
-<details>
-<summary>Several partial refunds that add up to the whole order</summary>
-
-WooCommerce marks an order **Refunded** once all of its money has been refunded, whether in one go or in several. When the last partial refund takes the order to **Refunded**, the plugin puts the card's whole amount back then.
-
-{/* SPEC-ONLY: native-shape-answer §2 ("Woo sets it once the money part is fully refunded") */}
-
-</details>
-
-<details>
-<summary>An unpaid till order cancelled in WP Admin</summary>
-
-A till order can stay unpaid after the till has confirmed a card, for example an [open order](../pos/cart/open-orders.mdx) left for later. If that order is cancelled in WP Admin, WCPOS Pro puts what the card paid back on the card, once. Voiding the same sale at the till afterwards doesn't give it back a second time.
-
-For an order that was paid, the gift card or store credit plugin gives the value back itself, as in the table above.
-
-{/* SPEC-ONLY: L2b2-unconfirm-void-observe.md §3 "The exception: an unpaid order cancelled in WP Admin" (lines 134-137) and rows u11b/u11c (lines 185-186), pos-balance-contract specs — not merged */}
-
-</details>
-
-<details>
-<summary>The till's refund screen</summary>
-
-When you refund at the till, the card shows on the refund screen as a line such as **Gift card 7.00 — returned on cancel or full refund only**. There's nothing to enter for it: the till has no way to send part of a card's value back.
-
-{/* SPEC-ONLY: pro-p6-route-shapes revision ("There is no stored-value refund route. The till's refund screen shows …") */}
-{/* SHOT: the till's refund screen for an order paid partly by gift card, with the gift card line and its note; Cashier role */}
-
-</details>
-
-See [Refund Rules](../orders/refunds.mdx) for refunds in general.
 
 ## In WP Admin {#wp-admin}
 
@@ -183,6 +136,46 @@ Because both are stored the plugin's way, either kind can be handled in either p
 - An online order paid partly by a gift card or store credit can be opened at the till. The till shows the card as a payment line, so the lines add up to the total.
 
 {/* SPEC-ONLY: pro-p6-route-shapes "Order documents" (read-only stored_value field on wc/v3 and wcpos/v2) */}
+
+## Cancels and refunds {#cancels-and-refunds}
+
+:::warning Partial refunds don't go back on the card
+Only cancelling the order or refunding it in full puts the gift card or store credit back. A partial refund gives back money only.
+:::
+
+After the sale is paid, cancels and refunds are ordinary WooCommerce ones. WCPOS doesn't move the card's value itself: the gift card or store credit plugin does, exactly as it does for its online orders.
+
+| What happens to the order | What goes back on the card |
+|---|---|
+| Cancelled | The whole amount the card paid |
+| Refunded in full (the order's status becomes **Refunded**) | The whole amount the card paid |
+| Failed | The whole amount the card paid |
+| A partial refund | **Nothing.** The refund is money only |
+
+{/* SPEC-ONLY: native-shape-decisions §2 (restore plugin_status, partial_refund none) and §3 row 6; native-shape-answer §2; pro-p6-route-shapes "After the till's order is paid" */}
+
+A refund can only give back money, up to the order's total, which is already the amount after the card. In the 9.00 example, the most you can refund in money is the 2.00 paid in cash. The 7.00 goes back on the card only if the order is cancelled or ends up fully refunded.
+
+<details>
+<summary>Several partial refunds that add up to the whole order</summary>
+
+WooCommerce marks an order **Refunded** once all of its money has been refunded, whether in one go or in several. When the last partial refund takes the order to **Refunded**, the plugin puts the card's whole amount back then.
+
+{/* SPEC-ONLY: native-shape-answer §2 ("Woo sets it once the money part is fully refunded") */}
+
+</details>
+
+<details>
+<summary>The till's refund screen</summary>
+
+When you refund at the till, the card shows on the refund screen as a line such as **Gift card 7.00 — returned on cancel or full refund only**. There's nothing to enter for it: the till has no way to send part of a card's value back.
+
+{/* SPEC-ONLY: pro-p6-route-shapes revision ("There is no stored-value refund route. The till's refund screen shows …") */}
+{/* SHOT: the till's refund screen for an order paid partly by gift card, with the gift card line and its note; Cashier role */}
+
+</details>
+
+See [Refund Rules](../orders/refunds.mdx) for refunds in general.
 
 ## What you need {#what-you-need}
 
