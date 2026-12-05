@@ -129,9 +129,14 @@ For `reduces_total` and `coupon_line`, your adapter writes that line through [`r
 - **`host_call`** — the host does. When the order is cancelled, it credits each card back through your `credit()`. When the order is refunded, it works out each card's share and credits that. Deleting a refund takes that credit back through your `debit()`.
 - **`plugin_status`** — your plugin's own status hooks do, as they do for your web orders. The host moves no value on those status changes, except in the case below. It only records what your plugin did.
 
-**An unpaid order cancelled in WP Admin.** Plugins differ when an order that was never paid, such as a parked till sale, is cancelled in WP Admin. With `plugin_status`, `movements.restore_unpaid` says who gives the value back: `plugin` if your cancel hook credits a marked line from any status, or `host` if it doesn't, so the host credits it through your `credit()`. Left out, the host moves nothing and adds an order note asking for the value to be returned by hand.
-
 Both `restore` values need `credit()`: an unconfirm or a void at the till, before the order is paid, always credits back through your adapter. The void doesn't change the order's status, so your status hooks don't run.
+
+<details>
+<summary>An unpaid order cancelled in WP Admin</summary>
+
+Plugins differ when an order that was never paid, such as a parked till sale, is cancelled in WP Admin. With `plugin_status`, `movements.restore_unpaid` says who gives the value back: `plugin` if your cancel hook credits a marked line from any status, or `host` if it doesn't, so the host credits it through your `credit()`. Left out, the host moves nothing and adds an order note asking for the value to be returned by hand.
+
+</details>
 
 {/* SPEC-ONLY: plugin_status — native-shape-decisions-2026-12-05.md §2, L2a-declared-fields.md "Duties"; restore_unpaid — L2b2-unconfirm-void-observe.md "The exception"; void without a status change — L2b2 §1 step 3 and pro-p6-route-shapes.md "Revision, 5 Dec evening" (branch void still sets cancelled, Sales.php:2133-2135) — confirm against merged code */}
 
@@ -152,9 +157,9 @@ Both `restore` values need `credit()`: an unconfirm or a void at the till, befor
 
 {/* SPEC-ONLY: L2a-declared-fields.md "Combinations the registry refuses" and "Duties" — confirm against merged code */}
 
-## Two worked declarations {#worked-declarations}
+## Worked declarations {#worked-declarations}
 
-How the two plugins WCPOS Pro supports are declared, next to a new plugin that has no order record of its own:
+The two plugins WCPOS Pro supports, and a new plugin that has no order record of its own:
 
 - **PW Gift Cards** — `order_shape: reduces_total` · `restore: plugin_status` · `restore_unpaid: plugin` · `partial_refund: none` · `native_triggers: status`
 - **Smart Coupons** — `order_shape: coupon_line` · `restore: plugin_status` · `restore_unpaid: host` · `partial_refund: none` · `native_triggers: status`
@@ -313,13 +318,11 @@ public function lines_on_order( \WC_Order $order ): array;
 
 The till's steps are quote, confirm, unconfirm and void. Each one calls your provider like this:
 
-| Till step | What the host does | Calls on your provider |
-|---|---|---|
-| **Quote** | Finds the card, reads its balance, works out what it can take, and holds that value for 10 minutes. Moves nothing | `lookup()`, `forget()` (Cache only), `balance()`, `lock_name()` (Lock only); for `reduces_total` and `coupon_line` also `record_on_order()` and `lines_on_order()`, rolled back |
-| **Confirm** | Records the movement in its ledger, takes the value and writes the order, all in one transaction | `lookup()`, `balance()` when another sale holds value on the card, `lock_name()` (Lock only), `debit()`, `record_on_order()`, `lines_on_order()` |
-| **Unconfirm, void** | Before the order is paid, gives the value back and removes your line | `balance()`, `credit()`, `unrecord_on_order()` |
-| **Cancel or refund, `host_call`** | After the order is paid, gives value back from its ledger | `balance()`, `credit()`, and `debit()` to take value back |
-| **Status change on a till order** | Before your plugin's status hooks run | `guard()` |
+- **Quote** — finds the card, reads its balance, works out what it can take, and holds that value for 10 minutes. Moves nothing. Calls `lookup()`, `forget()` (Cache only), `balance()` and `lock_name()` (Lock only). For `reduces_total` and `coupon_line` it also calls `record_on_order()` and `lines_on_order()`, then rolls them back.
+- **Confirm** — records the movement in its ledger, takes the value and writes the order, all in one transaction. Calls `lookup()`, `balance()` when another sale holds value on the card, `lock_name()` (Lock only), `debit()`, `record_on_order()` and `lines_on_order()`.
+- **Unconfirm or void** — before the order is paid, gives the value back and removes your line. Calls `balance()`, `credit()` and `unrecord_on_order()`.
+- **Cancel or refund, with `host_call`** — after the order is paid, gives value back from its ledger. Calls `balance()`, `credit()`, and `debit()` to take value back.
+- **Status change on a till order** — calls `guard()` before your plugin's status hooks run.
 
 {/* SPEC-ONLY: unconfirm, record_on_order and unrecord_on_order — pro-p6-route-shapes.md "Revision, 5 Dec evening"; lines_on_order and the quote dry run — L2b1-order-bound-confirm.md — confirm against merged code */}
 
