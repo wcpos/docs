@@ -67,6 +67,9 @@ The store refuses a figure worked out for an older total, so the card never pays
 
 Before any other payment has been taken, taking the card off the sale or [voiding the order](../pos/cart/order-actions.mdx#void) puts back on the card whatever the till took from it, straight away. Neither marks the order cancelled, so no cancellation email goes to the customer.
 
+Once another payment has been taken, taking the card off or voiding the sale at the till doesn't give the card back. Cancel the order in WP Admin instead: what the card paid then goes back on the card once, as in [An unpaid till order cancelled in WP Admin](#cancels-and-refunds).
+{/* SPEC-ONLY: pro-p6-route-shapes:43 and L2b2 §1 decision table (unconfirm and void refused with tender_taken once any payment row exists); L2b2 §3 "The exception" (a WP Admin cancel of a never-paid order restores once); what the till shows when its void is refused is not specced yet: gap raised with the app lane 5 Dec */}
+
 {/* SPEC-ONLY: pro-p6-route-shapes "unconfirm and void" (revision): remove the line, credit back through the plugin's API, no status change; native-shape-decisions §3 row 11 ("changes no status, so no email is sent"); L2b2 §1 decision table (order gone, trashed or deleted: the restore still runs); order-actions.mdx#void (the till's Void deletes the order) */}
 
 ## If something goes wrong {#goes-wrong}
@@ -110,7 +113,7 @@ To tell a customer what's left on their card, ask a manager to look the card up 
 ## Cancels and refunds {#cancels-and-refunds}
 
 :::warning Partial refunds don't go back on the card
-Only cancelling the order or refunding it in full puts the gift card or store credit back. A partial refund gives back money only.
+After the sale is paid, only a cancel, a full refund or a failed order puts the gift card or store credit back. A partial refund gives back money only.
 :::
 
 After the sale is paid, cancels and refunds are ordinary WooCommerce ones. WCPOS doesn't move the card's value itself: the gift card or store credit plugin does, exactly as it does for its online orders.
@@ -124,7 +127,7 @@ After the sale is paid, cancels and refunds are ordinary WooCommerce ones. WCPOS
 
 {/* SPEC-ONLY: native-shape-decisions §2 (restore plugin_status, partial_refund none) and §3 row 6; native-shape-answer §2; pro-p6-route-shapes "After the till's order is paid" */}
 
-A refund can only give back money, up to the order's total, which is already the amount after the card. In the 9.00 example, the most you can refund in money is the 2.00 paid another way. The 7.00 goes back on the card only if the order is cancelled or ends up fully refunded.
+A refund can only give back money, up to the order's total, which is already the amount after the card. In the 9.00 example, the most you can refund in money is the 2.00 paid another way. The 7.00 goes back on the card only if the order is cancelled or ends up fully refunded. If the card paid for the whole sale, there is no money to refund, so cancel the order to put it back.
 
 <details>
 <summary>Several partial refunds that add up to the whole order</summary>
@@ -138,11 +141,11 @@ WooCommerce marks an order **Refunded** once all of its money has been refunded,
 <details>
 <summary>An unpaid till order cancelled in WP Admin</summary>
 
-A till order can stay unpaid after the till has confirmed a card, for example an [open order](../pos/cart/open-orders.mdx) left for later. If that order is cancelled in WP Admin, what the card paid goes back on the card once. For a PW gift card, PW gives it back itself, as it does online. For Smart Coupons store credit, WCPOS Pro gives it back, because Smart Coupons doesn't for an unpaid order. Voiding the same sale at the till afterwards doesn't give it back a second time.
+A till order can stay unpaid after the till has confirmed a card, for example an [open order](../pos/cart/open-orders.mdx) left for later. If that order is cancelled in WP Admin, what the card paid goes back on the card once. For a PW gift card, PW gives it back itself, as it does online. For Smart Coupons store credit, WCPOS Pro gives it back, because Smart Coupons doesn't for an unpaid order. Voiding the same sale at the till afterwards doesn't give it back a second time. To give the card back on an unpaid order, cancel it rather than marking it **Failed**: for an unpaid order, Smart Coupons gives nothing back on **Failed**.
 
 For an order that was paid, the gift card or store credit plugin gives the value back itself, as in the table above.
 
-{/* SPEC-ONLY: L2b2-unconfirm-void-observe.md §3 "The exception" (movements.restore_unpaid: PW plugin, SC host; lines 134-140) and rows u11b–u11e (lines 188-191), pos-balance-contract specs; adapters L3 (PW) and L4 (SC) — not merged */}
+{/* SPEC-ONLY: L2b2-unconfirm-void-observe.md §3 "The exception" (movements.restore_unpaid: PW plugin, SC host; lines 134-140) and rows u11b–u11e (lines 188-191), pos-balance-contract specs; adapters L3 (PW) and L4 (SC); L4-sc-native-rework.md:11 (SC returns on cancelled, refunded or failed only from a paid status); L3-pw-native-adapter.md:20 (PW credits on cancelled, refunded or failed from any status) — not merged */}
 
 </details>
 
@@ -221,7 +224,7 @@ A 2.1.0 till signed in to a store with an older WCPOS Pro keeps working the old 
 
 ## Not in 2.1.0 {#not-supported}
 
-- **Other gift card, wallet and points plugins.** 2.1.0 takes PW WooCommerce Gift Cards and Smart Coupons only. TeraWallet wallets and Points and Rewards aren't supported. A developer can connect another plugin: see [Stored-value adapters](/developers/stored-value-adapters). {/* SPEC-ONLY: cashier-permissions spec §3 "Reserved" (wallets and points not in the first stored-value release); lanes-2026-12-05 (adapters L3 PW, L4 SC only); #917 row 4 (decided 5 Dec) */}
+- **Other gift card, wallet and points plugins.** 2.1.0 takes PW WooCommerce Gift Cards and Smart Coupons only. TeraWallet wallets and Points and Rewards aren't supported. A developer can connect another plugin: see [Stored-value adapters](/developers/stored-value-adapters). {/* SPEC-ONLY: cashier-permissions spec §3 "Reserved" (wallets and points not in the first stored-value release); lanes-2026-12-05 (adapters L3 PW, L4 SC only) */}
 - **Spending a customer's balance without the card or code.** The customer has to give you the card number or the store credit code. {/* SPEC-ONLY: cashier-permissions spec §3 "Reserved", redeem_woocommerce_pos_stored_value */}
 - **Paying a booking's deposit or later balance at the till.** {/* SPEC-ONLY: PAUL-ANSWERS.md #3 */}
 - **Taking a card offline.** See [If something goes wrong](#goes-wrong).
