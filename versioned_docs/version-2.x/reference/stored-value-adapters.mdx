@@ -13,13 +13,16 @@ import RequirementItem from '@site/src/components/RequirementItem';
 import LinkCards from '@site/src/components/LinkCards';
 import LinkCard from '@site/src/components/LinkCard';
 
+- **Taking a gift card or store credit at the till?** See [Gift Cards and Store Credit](/sell/gift-cards-and-store-credit).
+- **Writing a gift card or store credit plugin?** Read on: this page is for developers.
+
 This page is for developers of a gift card, store credit or wallet plugin. An adapter is a small piece of PHP that lets the WCPOS till use your plugin's balances. It does three things:
 
 - Finds a card or account from a code the cashier types or scans.
 - Reports its balance.
 - Moves value when WCPOS Pro asks it to.
 
-The money rules belong to WCPOS Pro, which calls these methods the **host**. The host decides how much to take, holds the value while the sale is open, keeps a ledger of every movement, and decides when to give value back. Your adapter only carries out the one debit or credit the host asks for.
+The money rules belong to WCPOS Pro, called the **host** on this page. The host decides how much to take, holds the value while the sale is open, keeps a ledger of every movement, and decides when to give value back. Your adapter only carries out the one debit or credit the host asks for.
 
 :::info New in 2.1.0
 The `wcpos_stored_value_init` action and the declared fields on this page are new in WCPOS Pro 2.1.0. The declared fields may gain values in later versions.
@@ -98,7 +101,7 @@ The `stored_value` block says how your plugin's value behaves on a WooCommerce o
 | `order_shape` | `payment` \| `reduces_total` \| `coupon_line` | How a redemption appears on the order. See [Order shape](#order-shape) |
 | `movements.redeem` | `host_call` | The host takes value by calling your `debit()` |
 | `movements.restore` | `host_call` \| `plugin_status` | Who gives value back once the order is paid. See [Who gives value back](#restore) |
-| `movements.issue`, `movements.revoke` | `none` | The till doesn't sell new cards or take value back through this adapter in 2.1.0 |
+| `movements.issue`, `movements.revoke` | `none` | The till doesn't sell or top up cards through this adapter in 2.1.0, so there is no issued value to take back |
 | `partial_refund` | `proportional` \| `none` | Whether a partial refund returns a share to the card. Absent means `proportional` |
 | `refund` | `to_instrument` | Where refunded value goes: back to the card it came from |
 | `native_triggers` | `status`, or empty | Your plugin moves balances by itself when an order changes status. Needs the [Guard interface](#interfaces) |
@@ -161,7 +164,7 @@ How the two plugins WCPOS Pro supports are declared, next to a new plugin that h
 
 {/* SPEC-ONLY: native-shape-decisions-2026-12-05.md §2 table. On origin/feat/stored-value-quote-confirm the Smart Coupons adapter still declares payment / host_call (Smart_Coupons/Adapter.php:43-54) and there is no PW adapter — confirm against merged code */}
 
-PW Gift Cards and Smart Coupons keep their own way: the order carries their own line, and their own status hooks give value back on a cancel, a `refunded` status or a `failed` status. A new plugin with no line of its own lets the host do all of it.
+PW Gift Cards and Smart Coupons keep their own way: the order carries their own line, and their own status hooks give value back on a cancel, a `refunded` status or a `failed` status. A new plugin with no line of its own lets the host write the order and give value back.
 
 ### Skeleton for a new plugin {#skeleton}
 
@@ -186,7 +189,7 @@ function acme_gift_cards_pos_manifest() {
 			),
 			'partial_refund'  => 'proportional',
 			'refund'          => 'to_instrument',
-			'native_triggers' => array( 'status' ),
+			'native_triggers' => array(),
 			'recovery'        => 'shared_transaction',
 			'movement_rows'   => 'none',
 		),
@@ -200,10 +203,9 @@ function acme_gift_cards_pos_manifest() {
 }
 ```
 
-The provider. Leave out `Stored_Value_Provider_Guard` and `guard()` if your plugin never moves balances on an order status change, and declare `native_triggers` as an empty array:
+The provider:
 
 ```php
-use WCPOS\WooCommercePOSPro\Stored_Value\Guard_Context;
 use WCPOS\WooCommercePOSPro\Stored_Value\Identifier;
 use WCPOS\WooCommercePOSPro\Stored_Value\Instrument;
 use WCPOS\WooCommercePOSPro\Stored_Value\Lookup_Context;
@@ -212,10 +214,9 @@ use WCPOS\WooCommercePOSPro\Stored_Value\Movement;
 use WCPOS\WooCommercePOSPro\Stored_Value\Pos_Error;
 use WCPOS\WooCommercePOSPro\Stored_Value\Stored_Value_Provider_Credit;
 use WCPOS\WooCommercePOSPro\Stored_Value\Stored_Value_Provider_Debit;
-use WCPOS\WooCommercePOSPro\Stored_Value\Stored_Value_Provider_Guard;
 use WCPOS\WooCommercePOSPro\Stored_Value\Unusable;
 
-final class Acme_POS_Provider implements Stored_Value_Provider_Debit, Stored_Value_Provider_Credit, Stored_Value_Provider_Guard {
+final class Acme_POS_Provider implements Stored_Value_Provider_Debit, Stored_Value_Provider_Credit {
 
 	public function lookup( Identifier $identifier, Lookup_Context $context ): array {
 		// Return array() when the code isn't one of yours.
@@ -239,13 +240,21 @@ final class Acme_POS_Provider implements Stored_Value_Provider_Debit, Stored_Val
 		// One UPDATE that adds $value. $movement->reverses_ref is the reference your debit() returned.
 		return $movement->key;
 	}
-
-	public function guard( \WC_Order $order, Guard_Context $context ): ?callable {
-		// Unhook your own balance writers for this status change, and return a callable that hooks them back.
-		return null;
-	}
 }
 ```
+
+If your plugin also moves balances by itself when an order changes status, for example a credit back on **Cancelled**, add `'status'` to `native_triggers` and implement `Stored_Value_Provider_Guard`. Its `guard()` unhooks your own balance writers for that status change on a till order, and returns a callable that hooks them back:
+
+```php
+public function guard( \WC_Order $order, Guard_Context $context ): ?callable {
+	remove_action( 'woocommerce_order_status_cancelled', array( $this->plugin, 'refund_balance' ) );
+	return function () {
+		add_action( 'woocommerce_order_status_cancelled', array( $this->plugin, 'refund_balance' ) );
+	};
+}
+```
+
+The host calls `guard()` before your hooks run and calls the returned callable after the status change. With the guard, the host's ledger stays the only record of what moved.
 
 ## Provider interfaces {#interfaces}
 
@@ -297,11 +306,12 @@ The till's steps are quote, confirm, unconfirm and void. Each one calls your pro
 | **Quote** | Finds the card, reads its balance, works out what it can take, and holds that value for 10 minutes. Moves nothing | `lookup()`, `forget()` (Cache only), `balance()` |
 | **Confirm** | Records the movement in its ledger, takes the value and writes the order, all in one transaction | `lookup()`, `balance()` when another sale holds value on the card, `debit()`, `record_on_order()` |
 | **Unconfirm, void** | Before the order is paid, gives the value back and removes your line | `balance()`, `credit()`, `unrecord_on_order()` |
-| **Cancel or refund, `host_call`** | After the order is paid, gives value back from its ledger | `balance()`, `credit()`, and `debit()` with `type` `revoke` when a refund is deleted |
+| **Cancel or refund, `host_call`** | After the order is paid, gives value back from its ledger | `balance()`, `credit()`, and `debit()` to take value back |
 | **Status change on a till order** | Before your plugin's status hooks run | `guard()` |
 
 {/* SPEC-ONLY: unconfirm, record_on_order and unrecord_on_order — pro-p6-route-shapes.md "Revision, 5 Dec evening" — confirm against merged code */}
 
+- **Taking back a refund.** When a refund is deleted or made smaller, the host takes back what it gave the card by calling `debit()` with movement type `revoke`, never more than the card holds. This is part of `restore: host_call` and needs the Debit interface, whatever `movements.revoke` says.
 - **Only the first result counts.** `lookup()` may return a list, and the host uses its first entry. An empty list means the card isn't yours.
 - **Holds and the ledger are the host's.** Your plugin keeps no hold. The host keeps its own record of each card's hold and of every movement.
 - **`balance()` must work from the ID alone.** On a cancel or refund, the host rebuilds the `Instrument` from its ledger, with `id`, `kind`, `display` and `currency` but no balance or expiry.
@@ -377,6 +387,6 @@ When `register()` refuses, each error in `$result->errors` names the field at fa
 ## Related Documentation {#related-documentation}
 
 <LinkCards>
-  <LinkCard to="/sell/gift-cards-and-store-credit" title="Gift Cards and Store Credit" description="What the cashier and the store owner see" />
+  <LinkCard to="/developers/gateway-template" title="Gateway Template" description="Build your own POS payment gateway" />
   <LinkCard to="/developers/gateway-checkout-fields" title="Gateway Checkout Fields" description="Declare a payment gateway's fields for the till" />
 </LinkCards>
