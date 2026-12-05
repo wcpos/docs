@@ -101,7 +101,7 @@ The `stored_value` block says how your plugin's value behaves on a WooCommerce o
 - **`movements.redeem`** (`host_call`): The host takes value by calling your `debit()`.
 - **`movements.restore`** (`host_call`, `plugin_status`): Who gives value back once the order is paid. See [Who gives value back](#restore).
 - **`movements.restore_unpaid`** (`plugin`, `host`): With `restore: plugin_status`, who gives value back when a till order that was never paid is cancelled in WP Admin. See [Who gives value back](#restore).
-- **`movements.issue`, `movements.revoke`** (`none`): The till doesn't sell or top up cards through this adapter in 2.1.0, so there is no issued value to take back.
+- **`movements.issue`, `movements.revoke`** (`none`): The till doesn't sell or top up cards through this adapter in 2.1.0, so there is no issued value to take back. This covers issued value only: taking back a refund still calls `debit()` with type `revoke` (see [What the host calls, and when](#verbs)).
 - **`partial_refund`** (`proportional`, `none`): Whether a partial refund returns a share to the card. Absent means `proportional`.
 - **`refund`** (`to_instrument`): Where refunded value goes: back to the card it came from.
 - **`native_triggers`** (`status`, or empty): Your plugin moves balances by itself when an order changes status. Needs the [Guard interface](#interfaces).
@@ -129,6 +129,8 @@ For `reduces_total` and `coupon_line`, your adapter writes that line through [`r
 - **`host_call`** — the host does. When the order is cancelled, it credits each card back through your `credit()`. When the order is refunded, it works out each card's share and credits that. Deleting a refund takes that credit back through your `debit()`.
 - **`plugin_status`** — your plugin's own status hooks do, as they do for your web orders. The host moves no value on those status changes, except when an unpaid till order is cancelled in WP Admin (below). It only records what your plugin did.
 
+Both `restore` values need `credit()`: an unconfirm or a void at the till, before the order is paid, always credits back through your adapter. The void doesn't change the order's status, so your status hooks don't run.
+
 With `plugin_status`, also set `movements.restore_unpaid`. Left out, the host moves nothing when an unpaid till order is cancelled in WP Admin, and adds an order note asking for the value to be returned by hand.
 
 <details>
@@ -137,8 +139,6 @@ With `plugin_status`, also set `movements.restore_unpaid`. Left out, the host mo
 Plugins differ when an order that was never paid, such as a parked till sale, is cancelled in WP Admin. With `plugin_status`, `movements.restore_unpaid` says who gives the value back: `plugin` if your cancel hook credits a marked line from any status, or `host` if it doesn't, so the host credits it through your `credit()`.
 
 </details>
-
-Both `restore` values need `credit()`: an unconfirm or a void at the till, before the order is paid, always credits back through your adapter. The void doesn't change the order's status, so your status hooks don't run.
 
 {/* SPEC-ONLY: plugin_status — native-shape-decisions-2026-12-05.md §2, L2a-declared-fields.md "Duties"; restore_unpaid — L2b2-unconfirm-void-observe.md "The exception"; void without a status change — L2b2 §1 step 3 and pro-p6-route-shapes.md "Revision, 5 Dec evening" (branch void still sets cancelled, Sales.php:2133-2135) — confirm against merged code */}
 
@@ -311,8 +311,14 @@ public function lines_on_order( \WC_Order $order ): array;
 - **`unrecord_on_order()`** removes that record and its marker before the order is paid. The host credits the value back itself through `credit()`. Don't save the order.
 - **`lines_on_order()`** lists every redemption line of yours on the order, whoever wrote it, at your web checkout or the till. Each entry is an array with `line_id`, `code`, `display` and `amount`, a decimal string in the order currency. Mask `code` if it's a secret, such as a card number: the till keeps orders offline.
 - **The quote is a dry run.** For these shapes, a quote calls `record_on_order()` with a movement key of `dryrun:` and the sale ID, recalculates the order, reads `lines_on_order()`, and always rolls back. It never calls `debit()`. So `record_on_order()` must write nothing outside the database: no cache, no email, no remote call.
-- **Your line must match.** At confirm, after `record_on_order()`, the host reads your line through `lines_on_order()`. Its `amount` must equal the confirmed value exactly. A lower amount is refused with `line_mismatch`, and everything rolls back. A higher amount is not refused, so a line that takes more than the confirmed value gives away value the card never paid for.
+- **Your line must match.** At confirm, after `record_on_order()`, the host reads your line through `lines_on_order()`. Its `amount` must equal the confirmed value exactly. A lower amount is refused with `line_mismatch`, and everything rolls back.
 - **The test it must pass:** once the till's order is paid, your plugin's own paid-status code moves no value. Your plugin must read the marker and skip the debit it would make for a web order. For example PW Gift Cards has `_pw_gift_card_debited`, and Smart Coupons has `sc_coupon_deduction_done` together with its contribution meta.
+
+:::warning
+
+Make `lines_on_order()` report exactly the amount `record_on_order()` wrote. The host doesn't refuse an amount that is too high, so a line that takes more than the confirmed value gives away value the card never paid for.
+
+:::
 
 {/* SPEC-ONLY: L2b1-order-bound-confirm.md step 3 post-condition — it says the amount equals value exactly, but only "below value" throws line_mismatch; whether a higher amount is refused is open with the Pro lane */}
 
