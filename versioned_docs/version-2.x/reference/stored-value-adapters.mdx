@@ -28,8 +28,10 @@ The `wcpos_stored_value_init` action and the declared fields on this page are ne
 :::
 
 :::info Pro Feature
-Stored-value adapters need [WCPOS Pro](../getting-started/pro-license.mdx). WCPOS Pro already includes an adapter for Smart Coupons store credit.
+Stored-value adapters need [WCPOS Pro](../getting-started/pro-license.mdx). WCPOS Pro includes adapters for PW Gift Cards and Smart Coupons store credit.
 :::
+
+{/* SPEC-ONLY: PW Gift Cards adapter — L3-pw-native-adapter.md; on no pushed Pro branch yet — confirm against merged code */}
 
 What you do, in order:
 
@@ -98,6 +100,7 @@ The `stored_value` block says how your plugin's value behaves on a WooCommerce o
 - **`order_shape`** (`payment`, `reduces_total`, `coupon_line`): How a redemption appears on the order. See [Order shape](#order-shape).
 - **`movements.redeem`** (`host_call`): The host takes value by calling your `debit()`.
 - **`movements.restore`** (`host_call`, `plugin_status`): Who gives value back once the order is paid. See [Who gives value back](#restore).
+- **`movements.restore_unpaid`** (`plugin`, `host`): With `restore: plugin_status`, who gives value back when a till order that was never paid is cancelled in WP Admin. See [Who gives value back](#restore).
 - **`movements.issue`, `movements.revoke`** (`none`): The till doesn't sell or top up cards through this adapter in 2.1.0, so there is no issued value to take back.
 - **`partial_refund`** (`proportional`, `none`): Whether a partial refund returns a share to the card. Absent means `proportional`.
 - **`refund`** (`to_instrument`): Where refunded value goes: back to the card it came from.
@@ -124,11 +127,13 @@ For `reduces_total` and `coupon_line`, your adapter writes that line through [`r
 `movements.restore` says who returns value to the card once the till's order is paid and is later cancelled or refunded.
 
 - **`host_call`** — the host does. When the order is cancelled, it credits each card back through your `credit()`. When the order is refunded, it works out each card's share and credits that. Deleting a refund takes that credit back through your `debit()`.
-- **`plugin_status`** — your plugin's own status hooks do, as they do for your web orders. The host moves no value on those status changes. It only records what your plugin did.
+- **`plugin_status`** — your plugin's own status hooks do, as they do for your web orders. The host moves no value on those status changes, except in the case below. It only records what your plugin did.
 
-Both values need `credit()`: an unconfirm or a void before the order is paid always credits back through your adapter, because no status change happens.
+**An unpaid order cancelled in WP Admin.** Plugins differ when an order that was never paid, such as a parked till sale, is cancelled in WP Admin. With `plugin_status`, `movements.restore_unpaid` says who gives the value back: `plugin` if your cancel hook credits a marked line from any status, or `host` if it doesn't, so the host credits it through your `credit()`. Left out, the host moves nothing and adds an order note asking for the value to be returned by hand.
 
-{/* SPEC-ONLY: plugin_status — native-shape-decisions-2026-12-05.md §2, L2a-declared-fields.md "Duties" — confirm against merged code */}
+Both `restore` values need `credit()`: an unconfirm or a void at the till, before the order is paid, always credits back through your adapter. The void doesn't change the order's status, so your status hooks don't run.
+
+{/* SPEC-ONLY: plugin_status — native-shape-decisions-2026-12-05.md §2, L2a-declared-fields.md "Duties"; restore_unpaid — L2b2-unconfirm-void-observe.md "The exception"; void without a status change — L2b2 §1 step 3 and pro-p6-route-shapes.md "Revision, 5 Dec evening" (branch void still sets cancelled, Sales.php:2133-2135) — confirm against merged code */}
 
 ### Partial refunds {#partial-refunds}
 
@@ -141,9 +146,9 @@ Both values need `credit()`: an unconfirm or a void before the order is paid alw
 
 ### Combinations the registry refuses {#refused-combinations}
 
-- **`order_shape: payment` with `restore: plugin_status`** → refused at `stored_value.movements.restore`. Your plugin never sees the payment row, so it can't reverse it.
-- **`restore: plugin_status` with `partial_refund: proportional`, or with `partial_refund` left out** → refused at `stored_value.partial_refund`. Only the host can split a refund.
-- **`order_shape` other than `payment`, provider without the Order interface** → refused at `stored_value.order_shape`. Someone must write your line on the order.
+- **`order_shape: payment` with `restore: plugin_status`** → refused at `stored_value.movements.restore`, `capability_missing`. Your plugin never sees the payment row, so it can't reverse it.
+- **`restore: plugin_status` with `partial_refund: proportional`, or with `partial_refund` left out** → refused at `stored_value.partial_refund`, `capability_missing`. Only the host can split a refund.
+- **`order_shape` other than `payment`, provider without the Order interface** → refused at `stored_value.order_shape`, `method_missing`. Someone must write your line on the order.
 
 {/* SPEC-ONLY: L2a-declared-fields.md "Combinations the registry refuses" and "Duties" — confirm against merged code */}
 
@@ -151,8 +156,8 @@ Both values need `credit()`: an unconfirm or a void before the order is paid alw
 
 How the two plugins WCPOS Pro supports are declared, next to a new plugin that has no order record of its own:
 
-- **PW Gift Cards** — `order_shape: reduces_total` · `restore: plugin_status` · `partial_refund: none`
-- **Smart Coupons** — `order_shape: coupon_line` · `restore: plugin_status` · `partial_refund: none`
+- **PW Gift Cards** — `order_shape: reduces_total` · `restore: plugin_status` · `restore_unpaid: plugin` · `partial_refund: none` · `native_triggers: status`
+- **Smart Coupons** — `order_shape: coupon_line` · `restore: plugin_status` · `restore_unpaid: host` · `partial_refund: none` · `native_triggers: status`
 - **A new plugin** — `order_shape: payment` · `restore: host_call` · `partial_refund: proportional`
 
 {/* SPEC-ONLY: native-shape-decisions-2026-12-05.md §2 table. On origin/feat/stored-value-quote-confirm the Smart Coupons adapter still declares payment / host_call (Smart_Coupons/Adapter.php:43-54) and there is no PW adapter — confirm against merged code */}
@@ -214,13 +219,13 @@ final class Acme_POS_Provider implements Stored_Value_Provider_Debit, Stored_Val
 	public function lookup( Identifier $identifier, Lookup_Context $context ): array {
 		// Return array() when the code isn't one of yours.
 		// Return array( new Unusable( 'expired', 'Gift card …1234' ) ) for a card that can't be used.
-		// Otherwise one Instrument: id, kind, display, unit, balance, currency, rate, expires_at, customer_id (the last two optional).
+		// Otherwise one Instrument: id, kind, display, unit, balance, currency, rate, expires_at, customer_id (rate, expires_at and customer_id may be null).
 		return array( new Instrument( $card_id, 'gift_card', 'Gift card …1234', 'currency', $balance, $balance->currency, null, $expires_at ) );
 	}
 
 	public function balance( Instrument $instrument ): Money {
 		// Read past any cache, using $instrument->id only.
-		return Money::of( $amount, get_woocommerce_currency() );
+		return Money::of( wc_format_decimal( $amount, wc_get_price_decimals() ), get_woocommerce_currency() );
 	}
 
 	public function debit( Instrument $instrument, $value, Movement $movement ): string {
@@ -236,7 +241,10 @@ final class Acme_POS_Provider implements Stored_Value_Provider_Debit, Stored_Val
 }
 ```
 
-If your plugin also moves balances by itself when an order changes status, for example a credit back on **Cancelled**, add `'status'` to `native_triggers` and implement `Stored_Value_Provider_Guard`. Its `guard()` unhooks your own balance writers for that status change on a till order, and returns a callable that hooks them back:
+If your plugin also moves balances by itself when an order changes status, for example a credit back on **Cancelled**, add `'status'` to `native_triggers` and implement `Stored_Value_Provider_Guard`. What `guard()` does depends on `movements.restore`:
+
+- **`host_call`** — your status hooks would move value the host also moves. `guard()` unhooks your own balance writers for that status change on a till order, and returns a callable that hooks them back, as below.
+- **`plugin_status`** — your status hooks are the restore, so leave them hooked and return `null`. Your **already debited** marker makes your paid-status pass a no-op. Unhooking them would lose the value.
 
 ```php
 use WCPOS\WooCommercePOSPro\Stored_Value\Guard_Context;
@@ -252,7 +260,9 @@ public function guard( \WC_Order $order, Guard_Context $context ): ?callable {
 }
 ```
 
-The host calls `guard()` before your hooks run and calls the returned callable after the status change. With the guard, the host's ledger stays the only record of what moved.
+The host calls `guard()` before your hooks run and calls the returned callable after the status change. With a `host_call` guard, the host's ledger stays the only record of what moved.
+
+{/* SPEC-ONLY: guard() returns null under plugin_status — L3-pw-native-adapter.md, L4-sc-native-rework.md — confirm against merged code */}
 
 ## Provider interfaces {#interfaces}
 
@@ -264,20 +274,20 @@ All are in the namespace `WCPOS\WooCommercePOSPro\Stored_Value`. Each one extend
 | `Stored_Value_Provider_Debit` | `debit( Instrument, $value, Movement ): string` | `movements.redeem` is `host_call` |
 | `Stored_Value_Provider_Credit` | `credit( Instrument, $value, Movement ): string` | `movements.restore` is `host_call` or `plugin_status` |
 | `Stored_Value_Provider_Guard` | `guard( \WC_Order, Guard_Context ): ?callable` | `native_triggers` includes `status` |
-| `Stored_Value_Provider_Order` | `record_on_order()`, `unrecord_on_order()` | `order_shape` is `reduces_total` or `coupon_line` |
+| `Stored_Value_Provider_Order` | `record_on_order()`, `unrecord_on_order()`, `lines_on_order()` | `order_shape` is `reduces_total` or `coupon_line` |
 | `Stored_Value_Provider_Cache` | `forget( Instrument ): void` | Your plugin caches balances outside the database. The host calls it after it rolls back |
-| `Stored_Value_Provider_Lock` | `lock_name( Instrument ): string` | Your plugin's own balance writers take a named MySQL lock. The host holds the same name until it commits |
+| `Stored_Value_Provider_Lock` | `lock_name( Instrument ): string` | Your plugin's own balance writers take a named MySQL lock. The host holds the same name, 1 to 64 characters, until it commits |
 
 {/* SPEC-ONLY: Stored_Value_Provider_Order and Credit for plugin_status — L2a-declared-fields.md "New interface" and "Duties" — confirm against merged code */}
 
 ### The value objects {#value-objects}
 
-- **`Instrument`** — one balance. `id` is your own ID for the card or account. `kind` is `gift_card`, `store_credit`, `wallet` or `points`. `display` is the short name the cashier sees, for example **Gift card …1234**. `unit` is `currency`. `balance` is a `Money`, `currency` its currency code. `rate` is `null` for `currency`. The arguments go in this order: `id`, `kind`, `display`, `unit`, `balance`, `currency`, `rate`, `expires_at`, `customer_id`. The last two are optional.
+- **`Instrument`** — one balance. `id` is your own ID for the card or account. `kind` is `gift_card`, `store_credit`, `wallet` or `points`. `display` is the short name the cashier sees, for example **Gift card …1234**. `unit` is `currency`. `balance` is a `Money`, `currency` its currency code. `rate` is `null` for `currency`. The arguments go in this order: `id`, `kind`, `display`, `unit`, `balance`, `currency`, `rate`, `expires_at`, `customer_id`. Always pass `currency`: a quote refuses an instrument without one. `rate`, `expires_at` and `customer_id` may be `null`.
 - **`Unusable`** — a card you found but that can't be used. `reason` is `expired`, `inactive`, `restricted`, `empty` or `wrong_currency`, with a `display`.
-- **`Money`** — an exact decimal amount and a currency. Build it with `Money::of( '7.00', 'USD' )` or `Money::zero( 'USD' )`, in the store's decimal places.
+- **`Money`** — an exact decimal amount and a currency. Build it with `Money::of( '7.00', 'USD' )` or `Money::zero( 'USD' )`. The amount must be a string with exactly the store's decimal places, for example `wc_format_decimal( $amount, wc_get_price_decimals() )`, or `Money::of()` throws.
 - **`Movement`** — what the host is asking for. `key` is unique to this movement. `type` is `redeem`, `restore` or `revoke`. `sale_id` is the till's sale, `order_id` the order. `reverses_ref` is the reference of the movement being reversed, or `null`.
 - **`Identifier`** — `type` (`code` or `customer`) and `value`. For `customer`, `value` is the customer's user ID.
-- **`Lookup_Context`** — the sale's `customer` (a `Customer` with `id`, `guest` and `email`, or `null`), `currency` and `sale_id`.
+- **`Lookup_Context`** — the sale's `customer` (a `Customer` with `id`, `guest`, `email` and `name`, or `null`), `currency` and `sale_id`.
 - **`Guard_Context`** — the status change: `from_status` and `to_status`, without the `wc-` prefix.
 
 ### `record_on_order()` {#record-on-order}
@@ -287,13 +297,17 @@ Needed when `order_shape` is `reduces_total` or `coupon_line`:
 ```php
 public function record_on_order( \WC_Order $order, Instrument $instrument, $value, Movement $movement ): string;
 public function unrecord_on_order( \WC_Order $order, string $line_id, Movement $movement ): void;
+public function lines_on_order( \WC_Order $order ): array;
 ```
 
 - **`record_on_order()`** writes your plugin's own record of the redemption on the order, the line it writes at your web checkout. It also writes your **already debited** marker. It returns the order item ID, or your own line key. The host calls it after `debit()`, inside the same transaction, before it saves and recalculates the order. Don't save the order.
 - **`unrecord_on_order()`** removes that record and its marker before the order is paid. The host credits the value back itself through `credit()`. Don't save the order.
+- **`lines_on_order()`** lists every redemption line of yours on the order, whoever wrote it, at your web checkout or the till. Each entry is an array with `line_id`, `code`, `display` and `amount`, a decimal string in the order currency. Mask `code` if it's a secret, such as a card number: the till keeps orders offline.
+- **The quote is a dry run.** For these shapes, a quote calls `record_on_order()` with a movement key of `dryrun:` and the sale ID, recalculates the order, reads `lines_on_order()`, and always rolls back. It never calls `debit()`. So `record_on_order()` must write nothing outside the database: no cache, no email, no remote call.
+- **Your line must match.** At confirm, after `record_on_order()`, the host reads your line through `lines_on_order()`. Its `amount` must equal the confirmed value exactly. If it's lower, the confirm is refused with `line_mismatch` and everything rolls back.
 - **The test it must pass:** once the till's order is paid, your plugin's own paid-status code moves no value. Your plugin must read the marker and skip the debit it would make for a web order. For example PW Gift Cards has `_pw_gift_card_debited`, and Smart Coupons has `sc_coupon_deduction_done` together with its contribution meta.
 
-{/* SPEC-ONLY: L2a-declared-fields.md "New interface" and native-shape-decisions-2026-12-05.md §1–§2 (marker, post-condition) — confirm against merged code */}
+{/* SPEC-ONLY: L2a-declared-fields.md "New interface" and native-shape-decisions-2026-12-05.md §1–§2 (marker, post-condition); lines_on_order, the dry run and line_mismatch — L2b1-order-bound-confirm.md — confirm against merged code */}
 
 ## What the host calls, and when {#verbs}
 
@@ -301,18 +315,18 @@ The till's steps are quote, confirm, unconfirm and void. Each one calls your pro
 
 | Till step | What the host does | Calls on your provider |
 |---|---|---|
-| **Quote** | Finds the card, reads its balance, works out what it can take, and holds that value for 10 minutes. Moves nothing | `lookup()`, `forget()` (Cache only), `balance()` |
-| **Confirm** | Records the movement in its ledger, takes the value and writes the order, all in one transaction | `lookup()`, `balance()` when another sale holds value on the card, `debit()`, `record_on_order()` |
+| **Quote** | Finds the card, reads its balance, works out what it can take, and holds that value for 10 minutes. Moves nothing | `lookup()`, `forget()` (Cache only), `balance()`, `lock_name()` (Lock only); for `reduces_total` and `coupon_line` also `record_on_order()` and `lines_on_order()`, rolled back |
+| **Confirm** | Records the movement in its ledger, takes the value and writes the order, all in one transaction | `lookup()`, `balance()` when another sale holds value on the card, `lock_name()` (Lock only), `debit()`, `record_on_order()`, `lines_on_order()` |
 | **Unconfirm, void** | Before the order is paid, gives the value back and removes your line | `balance()`, `credit()`, `unrecord_on_order()` |
 | **Cancel or refund, `host_call`** | After the order is paid, gives value back from its ledger | `balance()`, `credit()`, and `debit()` to take value back |
 | **Status change on a till order** | Before your plugin's status hooks run | `guard()` |
 
-{/* SPEC-ONLY: unconfirm, record_on_order and unrecord_on_order — pro-p6-route-shapes.md "Revision, 5 Dec evening" — confirm against merged code */}
+{/* SPEC-ONLY: unconfirm, record_on_order and unrecord_on_order — pro-p6-route-shapes.md "Revision, 5 Dec evening"; lines_on_order and the quote dry run — L2b1-order-bound-confirm.md — confirm against merged code */}
 
 - **Taking back a refund.** When a refund is deleted or made smaller, the host takes back what it gave the card by calling `debit()` with movement type `revoke`, never more than the card holds. This is part of `restore: host_call` and needs the Debit interface, whatever `movements.revoke` says.
 - **Only the first result counts.** `lookup()` may return a list, and the host uses its first entry. An empty list means the card isn't yours.
 - **Holds and the ledger are the host's.** Your plugin keeps no hold. The host keeps its own record of each card's hold and of every movement.
-- **`balance()` must work from the ID alone.** On a cancel or refund, the host rebuilds the `Instrument` from its ledger, with `id`, `kind`, `display` and `currency` but no balance or expiry.
+- **`balance()` must work from the ID alone.** On a cancel or refund, the host rebuilds the `Instrument` from its ledger, with `id`, `kind`, `display` and `currency`, a zero balance and no expiry.
 - **Return a reference.** `debit()` and `credit()` return a string the host stores with the movement. A later restore gets it back as `$movement->reverses_ref`. Returning `$movement->key` is enough when your plugin has no reference of its own.
 - **Each confirm is done once.** The till sends a confirm key. If it sends the same key again, the host returns its first answer and doesn't call `debit()` again.
 
@@ -347,7 +361,7 @@ What the host does with them:
 - **From `debit()` at confirm:** the host rolls back and the confirm is refused with your code.
 - **Any other exception** at confirm is a host failure: the host rolls back and the till gets `host_error`.
 
-The host gives these codes itself, so you don't need to: `instrument_not_found` for an empty `lookup()`, `instrument_unusable` with the reason for an `Unusable`, `currency_mismatch`, `held_elsewhere`, `instrument_busy`, `redeem_exceeds_total` and `key_reused`.
+The host gives these codes itself, so you don't need to: `instrument_not_found` for an empty `lookup()`, `instrument_unusable` with the reason for an `Unusable`, `currency_mismatch`, `held_elsewhere`, `instrument_busy`, `redeem_exceeds_total`, `line_mismatch` and `key_reused`.
 
 <details>
 <summary>Can I add a code of my own?</summary>
@@ -366,13 +380,19 @@ When `register()` refuses, each error in `$result->errors` names the field at fa
 - **`points`** — code `invalid_manifest`. `points` isn't a list of strings.
 - **`points`** — code `capability_missing` · params `point`. It names a point other than `stored_value`.
 - **`providers.stored_value`** — code `capability_missing` · params `feature: provider_factory`. You passed a closure or callable instead of an object.
+- **`providers.stored_value`** — code `method_missing` · params `point`. No provider object was passed for a listed point.
+- **`providers.<key>`** — code `invalid_manifest` · params `point`. A provider was passed under a point that isn't in `points`.
 - **`stored_value`** — code `method_missing` · params `interface: Stored_Value_Provider`. The provider doesn't implement the base interface.
 - **`stored_value`** — code `invalid_manifest`. The `stored_value` block isn't an array.
 - **`stored_value.movements.redeem`** — code `method_missing` · params `method: debit`. `redeem: host_call` without the Debit interface.
 - **`stored_value.movements.restore`** — code `method_missing` · params `method: credit`. The Credit interface is missing.
 - **`stored_value.native_triggers`** — code `method_missing` · params `method: guard`. `status` is listed without the Guard interface.
+- **`stored_value.order_shape`** — code `method_missing` · params `interface: Stored_Value_Provider_Order`. `reduces_total` or `coupon_line` without the Order interface.
+- **`stored_value.movements.restore`**, **`stored_value.partial_refund`** — code `capability_missing` · params `value` and `with`. One of the [combinations the registry refuses](#refused-combinations).
 - **`stored_value.<field>`** — code `capability_missing` · params `value`. A declared field is missing or has a value 2.1.0 doesn't accept.
 - **`stored_value.recovery`** — code `capability_missing` · params `needs: innodb` or `needs: ledger`. A table isn't InnoDB, or the host's ledger table couldn't be created.
+
+{/* SPEC-ONLY: order_shape and combination errors — L2a-declared-fields.md "Combinations the registry refuses" and "Duties" — confirm against merged code */}
 
 ## What you need {#requirements}
 
