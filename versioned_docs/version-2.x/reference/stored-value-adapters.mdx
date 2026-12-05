@@ -93,20 +93,18 @@ The providers array is keyed by point too: `array( 'stored_value' => $provider )
 
 The `stored_value` block says how your plugin's value behaves on a WooCommerce order. The host reads it to decide what to write on the order and who gives value back.
 
-| Field | Values | What it means |
-|---|---|---|
-| `applies_as` | `tender` | The value pays for the sale, like a tender. `tender` is the only value accepted in 2.1.0 |
-| `unit` | `currency` | The balance is money in the store currency. Points are not accepted in 2.1.0 |
-| `identifiers` | `code`, `customer` | What `lookup()` answers for: a typed or scanned code, the customer attached to the sale, or both |
-| `order_shape` | `payment` \| `reduces_total` \| `coupon_line` | How a redemption appears on the order. See [Order shape](#order-shape) |
-| `movements.redeem` | `host_call` | The host takes value by calling your `debit()` |
-| `movements.restore` | `host_call` \| `plugin_status` | Who gives value back once the order is paid. See [Who gives value back](#restore) |
-| `movements.issue`, `movements.revoke` | `none` | The till doesn't sell or top up cards through this adapter in 2.1.0, so there is no issued value to take back |
-| `partial_refund` | `proportional` \| `none` | Whether a partial refund returns a share to the card. Absent means `proportional` |
-| `refund` | `to_instrument` | Where refunded value goes: back to the card it came from |
-| `native_triggers` | `status`, or empty | Your plugin moves balances by itself when an order changes status. Needs the [Guard interface](#interfaces) |
-| `recovery` | `shared_transaction` | Your balance writes run inside the host's database transaction. See [Transactions](#transactions) |
-| `movement_rows` | `none` | The host doesn't read movement rows from your plugin |
+- **`applies_as`** (`tender`): The value pays for the sale, like a tender. `tender` is the only value accepted in 2.1.0.
+- **`unit`** (`currency`): The balance is money in the store currency. Points are not accepted in 2.1.0.
+- **`identifiers`** (`code`, `customer`): What `lookup()` answers for: a typed or scanned code, the customer attached to the sale, or both.
+- **`order_shape`** (`payment`, `reduces_total`, `coupon_line`): How a redemption appears on the order. See [Order shape](#order-shape).
+- **`movements.redeem`** (`host_call`): The host takes value by calling your `debit()`.
+- **`movements.restore`** (`host_call`, `plugin_status`): Who gives value back once the order is paid. See [Who gives value back](#restore).
+- **`movements.issue`, `movements.revoke`** (`none`): The till doesn't sell or top up cards through this adapter in 2.1.0, so there is no issued value to take back.
+- **`partial_refund`** (`proportional`, `none`): Whether a partial refund returns a share to the card. Absent means `proportional`.
+- **`refund`** (`to_instrument`): Where refunded value goes: back to the card it came from.
+- **`native_triggers`** (`status`, or empty): Your plugin moves balances by itself when an order changes status. Needs the [Guard interface](#interfaces).
+- **`recovery`** (`shared_transaction`): Your balance writes run inside the host's database transaction. See [Transactions](#transactions).
+- **`movement_rows`** (`none`): The host doesn't read movement rows from your plugin.
 
 {/* SPEC-ONLY: L2a-declared-fields.md "The declaration" — order_shape reduces_total/coupon_line, movements.restore plugin_status and partial_refund are not on origin/feat/stored-value-quote-confirm (Registry.php:89-101 still pins payment and host_call); confirm against the merged L2a PR */}
 
@@ -246,6 +244,11 @@ final class Acme_POS_Provider implements Stored_Value_Provider_Debit, Stored_Val
 If your plugin also moves balances by itself when an order changes status, for example a credit back on **Cancelled**, add `'status'` to `native_triggers` and implement `Stored_Value_Provider_Guard`. Its `guard()` unhooks your own balance writers for that status change on a till order, and returns a callable that hooks them back:
 
 ```php
+use WCPOS\WooCommercePOSPro\Stored_Value\Guard_Context;
+use WCPOS\WooCommercePOSPro\Stored_Value\Stored_Value_Provider_Guard;
+
+// In your provider class, which now also implements Stored_Value_Provider_Guard.
+// $this->plugin is your plugin's main object, set in your constructor.
 public function guard( \WC_Order $order, Guard_Context $context ): ?callable {
 	remove_action( 'woocommerce_order_status_cancelled', array( $this->plugin, 'refund_balance' ) );
 	return function () {
@@ -364,18 +367,16 @@ No. The list of codes is fixed by the contract, so the till always has a message
 
 When `register()` refuses, each error in `$result->errors` names the field at fault:
 
-| `path` | `code` | `params` | Meaning |
-|---|---|---|---|
-| `id` | `invalid_manifest` | none, or `duplicate` | The ID is missing, empty, or already registered |
-| `points` | `invalid_manifest` or `capability_missing` | `point` | `points` isn't a list of strings, or names a point other than `stored_value` |
-| `providers.stored_value` | `capability_missing` | `feature: provider_factory` | You passed a closure or callable instead of an object |
-| `stored_value` | `method_missing` | `interface: Stored_Value_Provider` | The provider doesn't implement the base interface |
-| `stored_value` | `invalid_manifest` | none | The `stored_value` block isn't an array |
-| `stored_value.movements.redeem` | `method_missing` | `method: debit` | `redeem: host_call` without the Debit interface |
-| `stored_value.movements.restore` | `method_missing` | `method: credit` | The Credit interface is missing |
-| `stored_value.native_triggers` | `method_missing` | `method: guard` | `status` is listed without the Guard interface |
-| `stored_value.<field>` | `capability_missing` | `value` | A declared field is missing or has a value 2.1.0 doesn't accept |
-| `stored_value.recovery` | `capability_missing` | `needs: innodb` or `needs: ledger` | A table isn't InnoDB, or the host's ledger table couldn't be created |
+- **`id`**, `invalid_manifest`: The ID is missing or empty, or, with params `duplicate`, already registered.
+- **`points`**, `invalid_manifest` or `capability_missing`, params `point`: `points` isn't a list of strings, or names a point other than `stored_value`.
+- **`providers.stored_value`**, `capability_missing`, params `feature: provider_factory`: You passed a closure or callable instead of an object.
+- **`stored_value`**, `method_missing`, params `interface: Stored_Value_Provider`: The provider doesn't implement the base interface.
+- **`stored_value`**, `invalid_manifest`: The `stored_value` block isn't an array.
+- **`stored_value.movements.redeem`**, `method_missing`, params `method: debit`: `redeem: host_call` without the Debit interface.
+- **`stored_value.movements.restore`**, `method_missing`, params `method: credit`: The Credit interface is missing.
+- **`stored_value.native_triggers`**, `method_missing`, params `method: guard`: `status` is listed without the Guard interface.
+- **`stored_value.<field>`**, `capability_missing`, params `value`: A declared field is missing or has a value 2.1.0 doesn't accept.
+- **`stored_value.recovery`**, `capability_missing`, params `needs: innodb` or `needs: ledger`: A table isn't InnoDB, or the host's ledger table couldn't be created.
 
 ## What you need {#requirements}
 
