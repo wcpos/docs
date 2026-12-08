@@ -11,63 +11,59 @@ import LinkCard from '@site/src/components/LinkCard';
 From WCPOS 2.1.0, the owner decides on the **Access** screen what each role may do at the till: give a discount, refund, void, open the drawer and more. This page is for two people: the cashier who meets a refusal at the till, and the owner they send this link to.
 
 :::tip Cashier in the middle of a sale?
-Nothing you have rung up is lost. A refused change on an open sale is put back, and a sale the customer has already paid for is always saved. What to do next is [just below](#ask-a-manager).
+Nothing you have rung up is lost. A discount or coupon your role may not give is dropped from an open sale and the rest is saved, and a sale the customer has already paid for is always saved. What to do next is [just below](#ask-a-manager).
 :::
 
-{/* SPEC-ONLY: spec §6 (open sale: change refused, line restored; paid sale saved and flagged); roadmap#626 — confirm against merged code */}
+{/* Code: Selling_Guard.php:115–116, Write_Controller.php:423–533 (open sale: the change is dropped, the rest saved); Order_Writer.php:342–343, Order_Notes.php:35–41 (paid sale kept and noted) */}
 
 ## Ask a manager {#ask-a-manager}
 
 1. Finish the sale without the change, or leave it open for someone whose role allows it.
-2. Tell a manager what you were trying to do. If the till showed a message (see [An open, unpaid sale](#open-sale)), tell them what it said, word for word.
+2. Tell a manager what you were trying to do. If the till showed an error, tell them what it said, word for word. A dropped discount or coupon shows no message, so tell them which one it was.
 3. Send them a link to this page. The part for them is [For the owner](#for-the-owner).
 
-There's no manager override for a permission. Someone whose role allows the change does it, signed in as themselves. If your store uses cashier PINs, they can take over the till with their PIN: see [Cashier PINs](/manage-store/staff-permissions/cashier-pins). Approving a register count that's out is different: see [Close the Register](../../pos/reconciliation.mdx#closure).
-
-{/* SPEC-ONLY: spec §11 cashier PINs (the PIN takeover above); no PIN code on Free or app origin/next — confirm against merged code */}
+There's no manager override for a permission. Someone whose role allows the change does it, signed in as themselves. Approving a register count that's out is different: see [Close the Register](../../pos/reconciliation.mdx#closure).
 
 ## What a cashier sees {#what-the-cashier-sees}
 
-{/* SPEC-ONLY: spec §2 rule 3, §8; roadmap#627, #630 — confirm against merged code */}
+In 2.1.0 the till hides nothing for the new rows except cost, profit and margin. A cashier may still see a control their role can't use, and only meets the refusal when the change reaches your store. For the rows WCPOS had before, such as **Edit products** or **Reassign a sale's cashier**, the till greys out the control or shows the field read-only.
 
-A role that may not do something doesn't get a disabled button to press. What the till shows depends on what the thing is: a button is gone, a field can be read but not changed, and a locked store setting says **Set by your store**.
+{/* Code: monorepo next packages/core/src/screens/main/hooks/user-capabilities.ts — canViewCosts (L84) is the only new capability the app gates; no app code reads wcpos_* refusal codes */}
 
-{/* SHOT: the POS cart for a Cashier without "Give a discount (cart or line)", "Change a line's price", "Change tax or mark a sale tax exempt" and "Void an open sale", one numbered label each with a key line: where Add Discount would be, no Void, read-only line price, read-only tax, read-only cashier, and one field marked Set by your store (desktop) */}
-
-### A button that only acts is gone {#gone}
-
-If a control only does something, such as **Refund**, **Void**, **Add Discount**, **No sale** or a page in the menu, it's not shown at all. There's nothing to press and nothing to explain.
-
-### A field that shows a value is read-only {#read-only}
-
-If a field also shows you something, such as a line's price, the tax, an order's status or a sale's cashier, it stays on screen so you can read it. You just can't change it. There's no lock icon on it.
+{/* SHOT: the POS cart for a Cashier without "Reassign a sale's cashier": the read-only cashier field in the Edit order meta dialog (desktop) */}
 
 ### "Set by your store" {#set-by-your-store}
 
-Only a store setting the owner has locked says **Set by your store**. It's read-only too. Store settings are not permissions: the owner sets them once for every cashier. See [Till settings](/settings/checkout/till-settings).
+{/* SPEC-ONLY: spec §8 / roadmap#630 — the till does not read store settings or locks on next 8 Dec; drop or relabel if not merged */}
+Only a store setting the owner has locked is to say **Set by your store**, read-only. Store settings are not permissions: the owner sets them once for every cashier. See [Till settings](/settings/checkout/till-settings).
 
 ## During a sale {#during-a-sale}
 
-{/* SPEC-ONLY: spec §4 Offline tills, §6; roadmap#625, #626, #627 — confirm against merged code */}
+Your store checks a discount or coupon when the sale reaches it, whatever the till showed, and what it does depends on whether the sale is paid. A stock change or **No sale** is checked the moment you make it.
 
-The till hides what your role may not do, so a refusal during a sale is rare. It happens when the till didn't know yet, for example because it was offline when the owner switched a permission off. Your store checks every change when it arrives, and what it does depends on whether the sale is paid.
+### An open, unpaid sale: only that change is dropped {#open-sale}
 
-### An open, unpaid sale: only that change is refused {#open-sale}
+If you give a discount or apply a coupon your role may not give, your store drops that one change and saves the rest of the sale. The till shows no message: after its next sync, the discount or coupon is simply gone from the sale.
 
-If you change something your role may not change, such as a discount or a line's price, your store refuses that one change and accepts the rest. The till puts the line back as it was and tells you why in one line. That line is the message to pass on to a manager. The rest of the sale is still there.
-
-{/* SHOT: the POS cart just after a refused discount on an open sale, Cashier, numbered labels: the line put back as it was, the one-line message, where the message sits (desktop) */}
+{/* SHOT: the POS cart after a sync dropped a discount from an open sale: the line without the discount and the rest of the sale intact, Cashier (desktop) */}
 
 ### A paid sale is never refused {#paid-sale}
 
-If a sale is paid when it reaches your store, your store never refuses it for a permission, even when it holds a change the cashier's role doesn't allow. It saves the sale exactly as it was rung up.
+If a sale already carries a payment when it reaches your store, your store never refuses it for a discount or coupon, even when the cashier's role doesn't allow it. It keeps the sale as it was rung up.
 
-It then flags the sale "made without permission:" followed by the permission, with the cashier and the time. Nothing is lost and nothing needs ringing up again. A manager finds the flag as shown in [Check a flagged sale](#check-a-flagged-sale).
+It then adds an order note that reads, for example: "Kept without permission because the sale already carries a payment: You are not allowed to give discounts. (by Sam)". Nothing is lost and nothing needs ringing up again. A manager finds the note as shown in [Check a flagged sale](#check-a-flagged-sale).
 
-This covers the sale as it was paid. A later change to a sale that's already paid, such as a refund or a new cashier, is checked like any other change: see the next two sections.
+This covers the sale as it was paid. A later change to a sale that's already paid, such as a new cashier, is checked like any other change.
+
+### Stock and No sale {#stock-and-no-sale}
+
+Without **Change stock levels**, your store refuses a stock change made in the POS, and the till shows an error. Selling still lowers stock. Without **Open the drawer without a sale**, your store refuses **No sale**, and the till shows an error.
+
+{/* Code: Stock_Edit_Guard.php:65 (wcpos_cannot_edit_stock, 403); Sessions_Controller.php:422–423 (wcpos_cannot_open_drawer) */}
 
 ### Refunds, voids, reopening and status changes {#refused-outright}
 
+{/* SPEC-ONLY: spec §6 / roadmap#626 — enforcement not on next 8 Dec; drop or relabel if not merged */}
 These four reach your store the moment you make them, so your store refuses them outright. The order stays as it was:
 
 - a refund, without **Refund**
@@ -77,39 +73,35 @@ These four reach your store the moment you make them, so your store refuses them
 
 ### Changing a sale's cashier {#reassign}
 
-Without **Reassign a sale's cashier**, the cashier on a sale is read-only, in the POS cart as well as in the order. One thing is still allowed: you may take over an open, unpaid sale as yourself. The till does this for you when you pick up another cashier's open sale.
+Without **Reassign a sale's cashier**, the cashier on a sale is read-only, in the POS cart as well as in the order. One thing is still allowed: you may take over a sale as yourself.
 
-Every other change needs the permission:
+Making someone else the cashier needs the permission. If your store refuses it, the cashier stays as it was, and the till shows no message.
 
-- taking over a sale that's already paid, even as yourself
-- making someone else the cashier
-- moving a sale to another store (WCPOS Pro)
+{/* Code: Order_Writer.php:978–984 (self-claim allowed on any sale, open or paid; another cashier needs the capability; a refused change is dropped without a word); a store change is gated by the filter wcpos_order_store_reassignment_allowed, not by this permission. Spec §6 (paid self-claim refused, till message) differs */}
 
-What counts is whether the sale was already paid before your change reached your store. So taking over an open sale and taking payment for it in one go is allowed. If your store refuses a cashier change, the till tells you so, and the cashier stays as it was.
+## Permissions that cover a whole page {#page-gone}
 
-{/* SPEC-ONLY: spec §6 Reassignment, roadmap#626 ruling of 2026-11-23 — today's code (Order_Writer::persist_cashier_store_reassignment) allows the self-claim on any sale, drops a refused change without a word, and gates a store change by a filter, not by this permission */}
-
-## A whole page is gone {#page-gone}
-
-{/* SPEC-ONLY: spec §7; roadmap#628 — "the page is gone" for every row, and the POS settings, Store health and logs, Orders and Customers rows; Reports data refusal is merged (Reports_Registry.php:17, Closures_Controller.php:82, Sessions_Controller.php:270) but app next still shows the Reports page with reports.no_access (reports/index.tsx:522); with Orders hidden, app next has no other refund entry (order-actions.tsx:89) — confirm against merged code */}
-
-Some permissions are a whole page of the till. Without one, the page is gone from the menu:
+Some permissions are a whole page of the till:
 
 | Without | What happens |
 |---|---|
-| **Reports** | The page is gone, and your store refuses its figures. |
-| **POS settings** | The page is gone, and your store refuses its data. |
-| **Store health and logs** | The page is gone, and your store refuses its data. |
-| **Orders** | Only the menu entry is gone. The till still holds the orders it needs to sell. |
-| **Customers** | Only the menu entry is gone. The till still holds the customers it needs to sell. |
+| **Reports** | The page shows **Report access is not permitted**, and your store refuses its figures. |
+| **Store health and logs** | Your store refuses the till's requests for store health and logs. |
+| **POS settings** | Only the menu entry is to go. The till still holds the settings it needs to sell. |
+| **Orders** | Only the menu entry is to go. The till still holds the orders it needs to sell. |
+| **Customers** | Only the menu entry is to go. The till still holds the customers it needs to sell. |
 
-On the **Access** screen, the Orders and Customers rows say they are only hidden at the till. With Orders hidden, a cashier can still park, reopen and refund from the cart, as far as their other permissions allow. A saved link to a hidden page opens the till instead of an error.
+{/* SPEC-ONLY: spec §7 — the till does not hide the POS settings, Orders or Customers page on next 8 Dec; drop or relabel these three rows if not merged */}
+
+{/* Code: Reports_Registry.php:17, app reports.no_access; Registers_Controller.php:89–91, V1/Logs.php:678–683 (rest_forbidden) */}
+
+On the **Access** screen, the POS settings, Orders and Customers rows say they are only hidden at the till.
 
 ## No access at all {#no-access}
 
 If you can't sign in or the till says your store refused you, ask a manager. Sales you haven't sent yet stay on this device.
 
-This happens when the owner switches off **Use the POS** for your role, or takes away your role's right to save new orders. Your store then refuses you. Everything that needs a permission, such as discounts or refunds, stays off until the owner lets you back in.
+This happens when the owner switches off **Use the POS** for your role, or takes away your role's right to save new orders. Your store then refuses you. Everything that needs a permission, such as discounts, stays off until the owner lets you back in.
 
 - **In Store health > Database**, pressing **Refresh permissions** reads: "The store refused this cashier. Gated actions stay off until it allows them again." It usually means your role no longer has **Use the POS**, though a store error can show the same line. Gated actions are the things your role needs a permission for.
 - **When signing in again, or opening the till in a browser**, the screen reads: "This account cannot use the POS. Missing capabilities:" followed by the capabilities it's missing, by their WordPress names. See [If something goes wrong](./access.mdx#goes-wrong) on the Staff Permissions page.
@@ -119,9 +111,7 @@ Nothing on the device is deleted. Once the owner gives the role its access back,
 <details>
 <summary>An offline till and permission changes</summary>
 
-A till that's online learns about a change to its cashier's permissions the next time it syncs with your store. A till that's offline keeps the permissions it last knew, for as long as it's offline. Your store still checks every change when it arrives, by the rules above. That's how a paid sale can arrive with a change the cashier's role no longer allows.
-
-{/* SPEC-ONLY: spec §4, §6 (store-side action checks) — confirm against merged code */}
+A till that's online learns about a change to its cashier's permissions the next time it syncs with your store. A till that's offline keeps the permissions it last knew, for as long as it's offline. Your store still checks a discount, coupon, stock change or **No sale** when it arrives, by the rules above. That's how a paid sale can arrive with a discount the cashier's role no longer allows.
 
 A hidden browser tab doesn't talk to your store, so it learns when it's next on screen.
 
@@ -140,50 +130,47 @@ If the cashier can't sign in at all, check **Use the POS** for their role, and u
 
 Permissions are set per role, never per person. To let one cashier do more than the rest, give them a role that allows it.
 
-{/* SPEC-ONLY: spec §3 owner-facing names and "Without it" column; roadmap#625, #626, #628 — confirm against merged code */}
-
 {/* SHOT: WP Admin > POS > Settings > Access, Cashier role, Show only restrictions on, numbered labels: role picker, Show only restrictions, one row's switch, the "Only hidden at the till." note on Orders and Customers (Administrator) */}
 {/* SHOT: Store health > Database, the Permissions panel with Refresh permissions and its result line, Cashier, tablet */}
 
 | What the cashier sees | The row to switch on |
 |---|---|
-| No discount controls | **Give a discount (cart or line)** |
-| Line price read-only | **Change a line's price** |
-| No coupon control | **Apply a coupon** |
-| No custom item, fee or shipping | **Add a custom item, fee or shipping** |
-| Tax read-only | **Change tax or mark a sale tax exempt** |
-| No **Void** | **Void an open sale** |
-| No **Refund** | **Refund** |
-| No reopen, completed order read-only | **Reopen or edit a completed sale** |
-| Order status read-only | **Change an order's status** |
+| A discount gone from an open sale after it syncs | **Give a discount (cart or line)** |
+| A coupon gone from an open sale after it syncs | **Apply a coupon** |
+| An error when changing stock | **Change stock levels** |
+| An error on **No sale** | **Open the drawer without a sale** |
+| No expected cash or difference when counting | **See expected cash** |
+| No cost, profit or margin | **See cost, profit and margin** |
+| **Report access is not permitted** | **Reports** |
+| No store health or logs | **Store health and logs** |
 | Cashier read-only | **Reassign a sale's cashier** |
-| No **No sale** | **Open the drawer without a sale** |
-| A page gone from the menu | **Reports**, **POS settings**, **Store health and logs**, **Orders** or **Customers** |
 
-For any other refusal, such as adding or editing a customer, editing products, changing stock or opening the register, find the row on [Staff Permissions](/manage-store/staff-permissions).
+{/* Code: the rows above are the ones enforced or gated on next 8 Dec; the other new rows are SPEC-ONLY (spec §6, §9, §10 / roadmap#626, #631–#633) */}
 
-Prices, tax and the cashier only become read-only: the cashier can still see them. To hide data from a role, such as cost and profit, see [Data a Role Can't See](/manage-store/staff-permissions/hidden-data).
+For any other refusal, such as adding or editing a customer, editing products or opening the register, find the row on [Staff Permissions](/manage-store/staff-permissions).
+
+The cashier only becomes read-only: the cashier can still see it. To hide data from a role, such as cost and profit, see [Data a Role Can't See](/manage-store/staff-permissions/hidden-data).
 
 ### Check a flagged sale {#check-a-flagged-sale}
 
-{/* SPEC-ONLY: spec §6 refused write (paid sale flagged); roadmap#626 — confirm against merged code */}
+{/* Code: Order_Notes.php:35–41 (order note), Order_Writer.php:343 (log line) */}
 
 The flag is written in two places:
 
-- **An order note** on the order. Open the order in WP Admin, in **WooCommerce > Orders**, and read its notes.
-- **A row in your store's POS log.** In WP Admin, go to **POS > Settings** and choose **Logs** under **Tools**. See [Your store's log in WP Admin](../../support/logs.mdx#wp-admin-logs).
+- **An order note** on the order, starting "Kept without permission because the sale already carries a payment". Open the order in WP Admin, in **WooCommerce > Orders**, and read its notes.
+- **A row in your store's POS log**, such as "WCPOS order #123: wcpos_discount_not_permitted kept without apply_woocommerce_pos_discounts because the sale carries a payment." In WP Admin, go to **POS > Settings** and choose **Logs** under **Tools**. See [Your store's log in WP Admin](../../support/logs.mdx#wp-admin-logs).
 
 :::warning Look for the flag, not a missing order
-A paid sale made without permission is in your orders as normal. Nothing was blocked and nothing needs to be rung up again. Decide whether the change was fine, then fix the role on the **Access** screen if it wasn't.
+A paid sale kept without permission is in your orders as normal. Nothing was blocked and nothing needs to be rung up again. Decide whether the change was fine, then fix the role on the **Access** screen if it wasn't.
 :::
 
-{/* SHOT: a WooCommerce order's notes with the "made without permission" note, Administrator, WP Admin order edit screen */}
-{/* SHOT: WP Admin > POS > Settings > Logs with the "made without permission" row open, Administrator */}
+{/* SHOT: a WooCommerce order's notes with the "Kept without permission" note, Administrator, WP Admin order edit screen */}
+{/* SHOT: WP Admin > POS > Settings > Logs with the "kept without" row open, Administrator */}
 
 ## Related Documentation {#related-documentation}
 
 <LinkCards>
   <LinkCard to="/manage-store/staff-permissions" title="Staff Permissions" description="Choose what each role can do" />
   <LinkCard to="/manage-store/staff-permissions/enforced-or-hidden" title="Enforced or Hidden" description="What your store refuses and what the till only hides" />
-  <LinkCard to="/troubleshooting/logs" title="Logs" description="Find the made-without-permission row" />
+  <LinkCard to="/troubleshooting/logs" title="Logs" description="Find the kept-without-permission row" />
 </LinkCards>
