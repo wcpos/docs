@@ -14,6 +14,12 @@ Who can use the POS, and what they can do in it, is set per WordPress role. Ever
 
 You set them on the **Access** screen, in **WP Admin > POS > Settings**.
 
+:::info Updating to 2.1.0 changes nothing for your cashiers
+Every row new in 2.1.0 starts switched on for the Cashier role, so a cashier can do all they did before until you switch a row off. See [What updating to 2.1.0 changes for your roles](#what-each-default-role-can-do-at-a-glance).
+:::
+
+{/* Code: Permission_Registry.php:96–287 (every new row defaults to administrator, shop_manager, cashier); Activator.php grant_introduced_capabilities (split rows follow split_from) */}
+
 :::tip Cashier? You can't change these yourself
 The **POS** menu in WP Admin needs **Manage POS settings in WP Admin**, which Administrator and Shop Manager have and Cashier doesn't. If a button is greyed out or missing at the till, ask an administrator and point them to [When a cashier sees "You don't have permission"](#no-permission-hint). If the POS won't let you sign in, or taking payment says "Checkout failed", point them to [If something goes wrong](#goes-wrong).
 :::
@@ -24,7 +30,7 @@ The **POS** menu in WP Admin needs **Manage POS settings in WP Admin**, which Ad
 Untick **Use the POS** and every account with that role is refused at sign-in, and a till already signed in with it stops working.
 :::
 
-1. Go to **WP Admin > POS > Settings** and choose **Access** in the sidebar. Not the **Settings** screen inside the POS: that one holds only [this device's preferences](../index.mdx).
+1. Go to **WP Admin > POS > Settings** and choose **Access** in the sidebar. Not the **Settings** screen inside the POS: that one holds only [this device's preferences](../index.mdx). By default only an administrator can save changes here: see **What saving a change needs** below.
 2. Choose the role in the role list on the left. Administrator is selected first. A role with an amber dot has been changed from the WCPOS defaults.
 3. Under **What the … role can do**, which names the role you chose, tick a row to grant it or untick it to take it away.
 4. There is no Save button: each tick saves straight away. You'll see **Saving**, then **Saved**. If the store refuses the change, the box goes back and a notice says why.
@@ -46,12 +52,15 @@ One line above the table says what every row means:
 
 > Switch a row off and your store refuses it, unless the row says otherwise.
 
-{/* SPEC-ONLY: spec §4, §7 — on origin/next no registry row has tier "till" and the Selling group has no rows yet, so the "Only hidden at the till." line and the Selling group are not on the screen — confirm against merged code */}
+For a row your store enforces, switching it off is a real limit: the store refuses the change even from a till that is offline or out of date. In 2.1.0 the till hides nothing for the new rows except cost, profit and margin, so a cashier may still see a control their role can't use. Each row below says what your store does.
 
-So for most rows, switching it off is a real limit: the store refuses the action even from a till that is offline or out of date. A few rows say otherwise in a line under their name:
+{/* SPEC-ONLY: spec §6, §9, §10 / roadmap#626, #631–#633 — the promise line does not hold yet for Change a line's price, Add a custom item, fee or shipping, Change tax…, Void an open sale, Refund, Reopen or edit a completed sale, Change an order's status, See other cashiers' sales and See customer contact details: enforcement not on next 8 Dec; drop or relabel if not merged */}
 
-- **When off: your store stops sending …** The row hides data. The store leaves it out of what it sends that role's tills, so the till never has it.
-- **Only hidden at the till.** The row only removes a menu entry. The till still holds the data. **Learn more** opens these docs.
+A few rows say otherwise in a line under their name:
+
+- **When off: your store stops sending …** The row hides data. The store leaves it out of what it sends that role's tills, so the till never has it. Only **See cost, profit and margin** carries this line.
+- **Only hidden at the till.** The row only removes a page from the till's menu. The till still holds the data. Three rows say this: **POS settings**, **Orders** and **Customers**. **Learn more** opens these docs.
+  {/* SPEC-ONLY: spec §7 — the till does not hide these three pages on next 8 Dec (no app reference to their capabilities); drop or relabel if not merged */}
 - **Always on for administrators**: the Administrator role keeps **Use the POS** and **Manage POS settings in WP Admin**, so nobody locks themselves out of this screen.
 
 For which rows your store enforces and which are only hidden, how fast a change reaches a till, and what an offline till does, see [Enforced by your store, or hidden at the till](/manage-store/staff-permissions/enforced-or-hidden).
@@ -70,36 +79,42 @@ The rest of the screen:
 
 Each row below gives what the role can do with it, what a cashier sees when it is off, and the **Cashier** default on a fresh install. Administrator and Shop Manager start with every row on. Their product, coupon and customer rows show what WooCommerce and WordPress gave those roles; WCPOS doesn't change them. One exception: Shop Manager's **Edit a customer** row shows unticked, yet a shop manager can edit customers, because WooCommerce grants that right to the account without storing it on the role.
 
-When a row is off, a button that only does something is gone. A field that also shows a value, such as a line's price, stays on screen but can't be changed.
+For the rows WCPOS had before 2.1.0, such as **Edit products** or **Reassign a sale's cashier**, the till greys out or hides what the role can't use. For the new rows, the line under each row says what your store does when the change reaches it.
+
+{/* Code: monorepo next packages/core/src/screens/main/hooks/user-capabilities.ts — canViewCosts (L84) is the only new capability the app gates */}
 
 ### Using the POS {#using-the-pos}
 
 - **Use the POS**: sign in to the POS and sell. When off, the POS refuses the sign-in. Cashier: on. Always on for administrators.
 - **Manage POS settings in WP Admin**: open the **POS** menu in WP Admin, including this screen, the receipt templates and the store's logs. Cashier: off. Always on for administrators.
 
-The POS also needs the right to save new orders, change orders and load the order and customer lists. Those have no row: they are in **Advanced**, and WCPOS gives them to Cashier. If one is missing, see [If something goes wrong](#goes-wrong).
+The POS also needs the right to save new orders, change orders and load the product, coupon, order and customer lists. Those have no row: they are in **Advanced**, and WCPOS gives them to Cashier. If one is missing, see [If something goes wrong](#goes-wrong).
 
 <details>
 <summary>For developers: capability names</summary>
 
 - Use the POS: `access_woocommerce_pos`
 - Manage POS settings in WP Admin: `manage_woocommerce_pos`
-- No row: `publish_shop_orders`, `edit_shop_orders`, `edit_others_shop_orders`, `read_private_shop_orders`, `list_users`, `read`
+- No row: `publish_shop_orders`, `edit_shop_orders`, `edit_others_shop_orders`, `read_private_shop_orders`, `read_private_products`, `read_private_shop_coupons`, `list_users`, `read`
 
 </details>
 
 ### Selling {#selling}
 
-{/* SPEC-ONLY: spec §3 Selling rows and §6 (slice 3, action permissions) — confirm against merged code */}
+- **Give a discount (cart or line)**: take an amount or percentage off the cart or one line. When off, your store drops a new discount from an open sale. Cashier: on.
+- **Change a line's price**: type a different price on a line in the cart. When off, your store refuses a new price on an open sale. Cashier: on.
+  {/* SPEC-ONLY: spec §6 / roadmap#626 — enforcement not on next 8 Dec; drop or relabel if not merged */}
+- **Apply a coupon**: put a coupon on the cart. When off, your store drops a newly applied coupon from an open sale. Cashier: on.
+- **Add a custom item, fee or shipping**: add a line that isn't a product from your store. When off, your store refuses a new custom line on an open sale. Cashier: on.
+  {/* SPEC-ONLY: spec §6 / roadmap#626 — enforcement not on next 8 Dec; drop or relabel if not merged */}
+- **Change tax or mark a sale tax exempt**: change a line's tax or take tax off the sale. When off, your store refuses a tax change on an open sale. Cashier: on.
+  {/* SPEC-ONLY: spec §6 / roadmap#626 — enforcement not on next 8 Dec; drop or relabel if not merged */}
+- **Void an open sale**: cancel a sale before it is paid. When off, your store refuses the void. Cashier: on.
+  {/* SPEC-ONLY: spec §6 / roadmap#626 — enforcement not on next 8 Dec; drop or relabel if not merged */}
 
-- **Give a discount (cart or line)**: take an amount or percentage off the cart or one line. When off, the discount controls are gone. Cashier: on.
-- **Change a line's price**: type a different price on a line in the cart. When off, the price shows but can't be changed. Cashier: on.
-- **Apply a coupon**: put a coupon on the cart. When off, the coupon control is gone. Cashier: on.
-- **Add a custom item, fee or shipping**: add a line that isn't a product from your store. When off, those menu entries are gone. Cashier: on.
-- **Change tax or mark a sale tax exempt**: change a line's tax or take tax off the sale. When off, tax shows but can't be changed. Cashier: on.
-- **Void an open sale**: cancel a sale before it is paid. When off, **Void** is gone. Cashier: on.
+Your store checks a discount or coupon when the sale reaches it. On an open, unpaid sale it drops just that change and saves the rest. The till shows no message: after its next sync, the discount or coupon is simply gone from the sale. A sale that already carries a payment is never refused: your store keeps the change and adds an order note saying it was kept without permission. See [When a cashier is refused](/manage-store/staff-permissions/when-a-cashier-is-refused).
 
-If a cashier makes one of these changes on a till that hasn't heard about it yet, the store refuses that change on an unpaid sale. A sale that is already paid is never refused: the store saves it and flags it as made without permission. See [When a cashier is refused](/manage-store/staff-permissions/when-a-cashier-is-refused).
+{/* Code: woocommerce-pos next Selling_Guard.php:115–116 (v2 push), Write_Controller.php:423–533, Order_Notes.php:35–41; no app code reads the refusal */}
 
 <details>
 <summary>For developers: capability names</summary>
@@ -115,15 +130,18 @@ If a cashier makes one of these changes on a till that hasn't heard about it yet
 
 ### After the sale {#after-the-sale}
 
-{/* SPEC-ONLY: spec §3 After the sale rows except Reassign a sale's cashier; §6 refused outright; §9 own-sales scope; Reassign's store change (on origin/next only the cashier change checks the capability; the store change is gated by the filter wcpos_order_store_reassignment_allowed, default true, Order_Writer.php:656/713/950), Reassign in the POS cart and the self-claim exception (§6, ruling 2026-11-23; next allows the self-claim on a paid sale too, Order_Writer.php ~944) — confirm against merged code */}
-
-- **Refund**: refund a completed sale. When off, **Refund** is gone. Cashier: on.
-- **Reopen or edit a completed sale**: reopen a sale to change it. When off, **Reopen** is gone and the order can't be changed. Cashier: on.
-- **Change an order's status**: set an order to another status, such as completed or on hold. When off, the status shows but can't be changed. Cashier: on.
-- **Reassign a sale's cashier**: change the cashier or the store on a sale after it was taken, from the order's **Edit** tab or from the cart. The new cashier must have **Use the POS**. When off, the cashier shows but can't be changed. A cashier without it can still take over an open, unpaid sale. Cashier: off. See [Change status, customer or addresses](../../orders/index.mdx#editing-orders).
+- **Refund**: refund a completed sale. When off, your store refuses the refund. Cashier: on.
+  {/* SPEC-ONLY: spec §6 / roadmap#626 — enforcement not on next 8 Dec; drop or relabel if not merged */}
+- **Reopen or edit a completed sale**: reopen a sale to change it. When off, your store refuses the change to the completed sale. Cashier: on.
+  {/* SPEC-ONLY: spec §6 / roadmap#626 — enforcement not on next 8 Dec; drop or relabel if not merged */}
+- **Change an order's status**: set an order to another status, such as completed or on hold. When off, your store refuses the status change. Cashier: on.
+  {/* SPEC-ONLY: spec §6 / roadmap#626 — enforcement not on next 8 Dec; drop or relabel if not merged */}
+- **Reassign a sale's cashier**: change the cashier on a sale after it was taken, from the order's **Edit** tab or from the cart. The new cashier must have **Use the POS**. When off, the cashier shows but can't be changed. A cashier without it can still take over an open sale as themselves. Cashier: off. See [Change status, customer or addresses](../../orders/index.mdx#editing-orders).
+  {/* Code: Order_Writer.php:978–984 (self-claim allowed on any sale; another cashier needs the capability); app orders/edit/form.tsx:530, pos/cart/buttons/edit-order-meta/form.tsx:217 */}
 - **See other cashiers' sales**: find and open sales rung up by anyone. When off, every order list shows only the cashier's own sales, and the store refuses any other sale, even by its number. Cashier: on.
-- **See other stores' sales (Pro)**: find and open sales from every store. When off, the lists show only sales from the store the cashier is working in. Cashier: on.
+  {/* SPEC-ONLY: spec §9 / roadmap#631–#633 — enforcement not on next 8 Dec; drop or relabel if not merged */}
 
+{/* SPEC-ONLY: spec §6 / roadmap#626 — enforcement not on next 8 Dec; drop or relabel if not merged */}
 Refunds, voids, reopening and status changes are refused when they reach the store, whatever the till showed. For what a narrowed list looks like at the till, see [Hidden data and the cashier's own sales](/manage-store/staff-permissions/hidden-data).
 
 <details>
@@ -134,17 +152,15 @@ Refunds, voids, reopening and status changes are refused when they reach the sto
 - Change an order's status: `edit_woocommerce_pos_order_status`
 - Reassign a sale's cashier: `reassign_woocommerce_pos_sales`
 - See other cashiers' sales: `view_others_woocommerce_pos_sales` ("own" means rung up by the cashier, or assigned to them now)
-- See other stores' sales (Pro): `view_other_stores_woocommerce_pos_sales`
 
 </details>
 
 ### Customers {#customers}
 
-{/* SPEC-ONLY: spec §3 See customer contact details and §10 (slice 7) — confirm against merged code */}
-
 - **Add a customer**: add a new customer from the till. When off, **Add new customer** is greyed out. Cashier: on.
 - **Edit a customer**: change a customer's details. When off, the details can't be changed. Cashier: on. A staff account is narrower: see [Staff accounts in the customer list](#staff-accounts).
 - **See customer contact details**: see customers' email, phone and addresses. When off, your store stops sending them to this role's tills. The cashier still picks a customer by name, and the store fills in the addresses and sends emailed receipts itself. Cashier: on.
+  {/* SPEC-ONLY: spec §10 / roadmap#633 — enforcement not on next 8 Dec; drop or relabel if not merged */}
 
 Finding customers in the list needs no row; it comes with the POS (see [Using the POS](#using-the-pos)).
 
@@ -159,24 +175,19 @@ Finding customers in the list needs no row; it comes with the POS (see [Using th
 
 ### Products {#products}
 
-{/* SPEC-ONLY: spec §3 Change stock levels (split from Edit products, §2 rule 4, §6) — confirm against merged code */}
-
 - **Edit products**: add products and change their name, price, barcode and other details, variations included. Cashier: on.
-- **Change stock levels**: change how many of a product are in stock. When off, stock shows but can't be changed. Cashier: on.
+- **Change stock levels**: change how many of a product are in stock. When off, your store refuses a stock change made in the POS, and the till shows an error. Selling still lowers stock, and WP Admin is unchanged. Cashier: on.
+  {/* Code: Stock_Edit_Guard.php:65 (wcpos_cannot_edit_stock, 403) */}
 - **Delete products**: delete products and variations. Cashier: off.
 - **See cost, profit and margin**: see what a product cost you and the profit and margin on it. When off, your store stops sending cost to this role's tills, and the cost, profit and margin columns are gone. Cashier: on. See [Hidden data](/manage-store/staff-permissions/hidden-data).
 - **Manage coupons**: add coupons and change their code, amount, expiry and description. When off, coupons show but can't be changed. Cashier: on.
 - **Delete coupons**: delete coupons. Cashier: off.
 - **Manage categories**: add and change product categories and tags. Cashier: on.
 
-:::warning Unticking Edit products empties the product list
-**Edit products** also carries the right to load the product list. Untick the whole row and the cashier's product list comes up empty.
-:::
-
 <details>
 <summary>Stop product edits but keep selling</summary>
 
-Leave **Edit products** ticked and open **Advanced**. Under **WooCommerce**, untick every capability that starts with `edit_` and ends in `product` or `products`, and untick `publish_products`. Leave `read_private_products` ticked: it is the one that loads the product list. The **Edit products** row then shows a dash and a badge such as **1 of 7**.
+Untick **Edit products** for the role. The product list still loads, because loading it comes with the POS, not with this row. **Manage coupons** works the same way for the coupon list.
 
 </details>
 
@@ -185,11 +196,11 @@ The Products, Coupons and Customers screens at the till change records only with
 <details>
 <summary>For developers: capability names</summary>
 
-- Edit products: `edit_products`, `edit_product`, `edit_others_products`, `edit_private_products`, `edit_published_products`, `publish_products`, and `read_private_products`, which loads the product list
+- Edit products: `edit_products`, `edit_product`, `edit_others_products`, `edit_private_products`, `edit_published_products`, `publish_products`
 - Change stock levels: `edit_woocommerce_pos_stock`
 - Delete products: `delete_product`, `delete_products`, `delete_others_products`, `delete_private_products`, `delete_published_products`
 - See cost, profit and margin: `view_woocommerce_pos_costs`
-- Manage coupons: `edit_shop_coupons`, `edit_others_shop_coupons`, `edit_private_shop_coupons`, `edit_published_shop_coupons`, `publish_shop_coupons`, `read_private_shop_coupons` (the POS reads coupons with **Use the POS** alone, so this one hides nothing)
+- Manage coupons: `edit_shop_coupons`, `edit_others_shop_coupons`, `edit_private_shop_coupons`, `edit_published_shop_coupons`, `publish_shop_coupons`
 - Delete coupons: `delete_shop_coupons`, `delete_others_shop_coupons`, `delete_private_shop_coupons`, `delete_published_shop_coupons`
 - Manage categories: `manage_product_terms`
 
@@ -197,11 +208,11 @@ The Products, Coupons and Customers screens at the till change records only with
 
 ### Cash {#till-permissions}
 
-{/* SPEC-ONLY: spec §3 Open the drawer without a sale and See expected cash (splits, §2 rule 4, §6); the expected-cash note line from the v3 mockup — confirm against merged code */}
-
 - **Open and close the register, cash in and out**: open the register, record paid in and paid out, and count and close. When off, the register controls are gone. Cashier: on.
-- **Open the drawer without a sale**: open the cash drawer with **No sale**. When off, **No sale** is gone. Cashier: on.
-- **See expected cash**: see how much cash the drawer should hold. When off, your store stops sending the expected cash total, so the cashier counts blind: no expected cash and no difference on screen. Cashier: on. Before 2.1.0, **Reports** decided this; updating copies each role's **Reports** tick onto this row.
+- **Open the drawer without a sale**: open the cash drawer with **No sale**. When off, your store refuses **No sale**, and the till shows an error. Cashier: on.
+- **See expected cash**: see how much cash the drawer should hold. When off, your store leaves the expected cash and the difference out of what it sends, and won't print a closure with them, so the cashier counts blind. Cashier: on. Before 2.1.0, **Reports** decided this; updating copies each role's **Reports** tick onto this row.
+
+{/* Code: Sessions_Controller.php:422–423 (wcpos_cannot_open_drawer); V2/Closures_Controller.php:84–125, V2/Sessions_Controller.php:229, 260–270 (expected cash) */}
 - **Approve a variance or recount**: approve a count that is out by more than the limit, and recount a closure. The approver signs in at the till with their own account, which must have this row and can't be the person closing. The store refuses any other approval. Cashier: off.
 
 The limit is **Ask a manager when the count is out by more than**, in [Registers](./registers.mdx#one-register). For the count itself, see [Open the Register](../../pos/register/index.mdx#close). **Reassign a sale's cashier** is under [After the sale](#after-the-sale), and **Reports** under [Pages](#pages).
@@ -218,13 +229,14 @@ The limit is **Ask a manager when the count is out by more than**, in [Registers
 
 ### Pages {#pages}
 
-{/* SPEC-ONLY: spec §3 Pages rows and §7 (slice 4) for POS settings, Store health and logs, Orders and Customers (Reports is merged: Reports_Registry.php:17); the Orders and Customers lines from the v3 mockup — confirm against merged code */}
-
-- **Reports**: the **Reports** page. When off, Reports is gone from the menu and the store refuses its figures. Cashier: on.
-- **POS settings**: the **Settings** page in the POS menu. When off, the page is gone and the store refuses its data. Cashier: on.
-- **Store health and logs**: the **Store health** page and its logs. When off, the page is gone and the store refuses its data. Cashier: on.
+- **Reports**: the **Reports** page. When off, your store refuses its figures. Cashier: on.
+- **POS settings**: the **Settings** page in the POS menu. Only hidden at the till: the menu entry is gone, but the till keeps the data. Cashier: on.
+  {/* SPEC-ONLY: spec §7 — the till does not hide this page on next 8 Dec; drop or relabel if not merged */}
+- **Store health and logs**: the **Store health** page and its logs. When off, your store refuses the till's requests for store health and logs. Cashier: on.
+  {/* Code: Registers_Controller.php:89–91, V1/Logs.php:678–683 (rest_forbidden); Reports_Registry.php:17 */}
 - **Orders**: the **Orders** page in the POS menu. Only hidden at the till: the menu entry is gone, but the till keeps the data. For a real limit, switch off **See other cashiers' sales**. Cashier: on.
 - **Customers**: the **Customers** page in the POS menu. Only hidden at the till: the menu entry is gone, but the till keeps the data. To withhold contact details, switch off **See customer contact details**. Cashier: on.
+  {/* SPEC-ONLY: spec §7 (till hides Orders and Customers) and §9/§10 / roadmap#631–#633 (the real limits) — not on next 8 Dec; drop or relabel if not merged */}
 
 <details>
 <summary>For developers: capability names</summary>
@@ -239,9 +251,10 @@ The limit is **Ask a manager when the count is out by more than**, in [Registers
 
 ### Not on this screen {#not-on-this-screen}
 
-{/* SPEC-ONLY: spec §8 (store settings and locks) and §11 (cashier PINs) — confirm against merged code */}
+Till preferences you set once for the whole store, such as printing a receipt after every sale, are store settings, not permissions: see [Till settings](/settings/checkout/till-settings).
 
-Till preferences you set once for the whole store, such as printing a receipt after every sale, are store settings, not permissions: see [Till settings](/settings/checkout/till-settings). For a code that lets a cashier take over or unlock a shared till, see [Cashier PINs](/manage-store/staff-permissions/cashier-pins).
+{/* SPEC-ONLY: spec §11 / roadmap#634, #635 — no PIN code on next 8 Dec; drop this sentence if the Cashier PINs page is dropped */}
+For a code that lets a cashier take over or unlock a shared till, see [Cashier PINs](/manage-store/staff-permissions/cashier-pins).
 
 ## What each default role can do, at a glance {#what-each-default-role-can-do-at-a-glance}
 
@@ -254,7 +267,7 @@ For which store request each role may make, see [Role Endpoint Access](../../ref
 <details>
 <summary>What updating to 2.1.0 changes for your roles</summary>
 
-{/* SPEC-ONLY: spec §2 rule 4 for the rows not yet in the registry; the marker is merged (Activator grant_introduced_capabilities) — confirm against merged code */}
+{/* Code: Permission_Registry.php:96–287 defaults; Activator.php grant_introduced_capabilities (once per marker, roles only, split rows follow split_from) */}
 
 Nothing, until you switch something off. Each new row starts on for every role that can already **Use the POS**. Three rows came out of an existing one and start on only where that one was on, so a role you had already restricted stays restricted:
 
@@ -268,7 +281,7 @@ A new row is granted once. If you switch it off, a later update doesn't switch i
 
 ## When a cashier sees "You don't have permission" {#no-permission-hint}
 
-At the till, a control the role isn't allowed to use is greyed out or gone. A greyed-out control's tooltip says who can fix it:
+For the rows WCPOS had before 2.1.0, a control the role isn't allowed to use is greyed out or gone at the till. A greyed-out control's tooltip says who can fix it:
 
 > You don't have permission to create coupons. An administrator can grant it in WP Admin > POS > Settings > Access.
 
@@ -286,8 +299,6 @@ These hints come with WCPOS Pro. Without Pro, the same controls say **Upgrade to
 
 In the cart, **New coupon** is the **+** beside the **Coupon** field in the **Add Discount** dialog.
 
-{/* SPEC-ONLY: pins 1, 3 and 7 follow spec §3 Selling rows (Give a discount, Apply a coupon) — confirm against merged code */}
-
 <JourneyShot manifest={couponManifest} device="tablet" step={1} offsets={[[0, 0], [0, 0], [-24, 0], [-30, 0], [-30, 0], [0, -34], [0, -44]]} alt="The Add Discount dialog on the Coupon tab, with the coupon list open: the Quick discount and Coupon tabs, the Select coupon field, the search box, a coupon, the New coupon button and the Apply button">
 
 1. **Quick discount**: an amount or percentage off that isn't a coupon. It needs **Give a discount (cart or line)**.
@@ -302,7 +313,7 @@ In the cart, **New coupon** is the **+** beside the **Coupon** field in the **Ad
 
 </details>
 
-Whatever the till shows, the store checks every change again. For what a cashier sees when the store refuses one, see [When a cashier is refused](/manage-store/staff-permissions/when-a-cashier-is-refused).
+For the rows your store enforces, it checks every change again when it arrives, whatever the till showed. For what a cashier sees when the store refuses one, see [When a cashier is refused](/manage-store/staff-permissions/when-a-cashier-is-refused).
 
 ## Partly granted rows and restoring the defaults {#restore-defaults}
 
@@ -375,7 +386,7 @@ The message lists what is missing, such as `publish_shop_orders`, the right to s
 
 </details>
 
-**The cashier signs in, but no products, customers or orders load.** For the Cashier role, the quickest fix is **Restore defaults**: its dialog lists everything it will change, including any rows you switched off on purpose. Otherwise tick **Edit products** again for the cashier's role, then open **Advanced** and tick the three capabilities that load the lists, named in **Why the screens come up empty** below. If they are already ticked, look for a *Deny* on a second role.
+**The cashier signs in, but no products, customers or orders load.** For the Cashier role, the quickest fix is **Restore defaults**: its dialog lists everything it will change, including any rows you switched off on purpose. Otherwise open **Advanced** for the cashier's role and tick the capabilities that load the lists, named in **Why the screens come up empty** below. If they are already ticked, look for a *Deny* on a second role.
 
 <details>
 <summary>Why the screens come up empty</summary>
