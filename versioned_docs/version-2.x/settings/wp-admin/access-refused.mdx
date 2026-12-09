@@ -19,23 +19,24 @@ Nothing you have rung up is lost. A discount or coupon your role may not give is
 ## Ask a manager {#ask-a-manager}
 
 1. Finish the sale without the change, or leave it open for someone whose role allows it.
-2. Tell a manager what you were trying to do. If the till showed an error, tell them what it said, word for word. A dropped discount or coupon shows no message, so tell them which one it was.
+2. Tell a manager what you were trying to do. If the till showed a message, tell them what it said, word for word.
 3. Send them a link to this page. The part for them is [For the owner](#for-the-owner).
 
 There's no manager override for a permission. Someone whose role allows the change does it, signed in as themselves. Approving a register count that's out is different: see [Close the Register](../../pos/reconciliation.mdx#closure).
 
 ## What a cashier sees {#what-the-cashier-sees}
 
-In 2.1.0 the till hides nothing for the new rows except cost, profit and margin. A cashier may still see a control their role can't use, and only meets the refusal when the change reaches your store. For the rows WCPOS had before, such as **Edit products** or **Reassign a sale's cashier**, the till greys out the control or shows the field read-only.
+Usually the till doesn't offer what your role can't do. A button or menu entry is gone, such as **Add discount**, **Void** or **Refund**, or a field is read-only, such as a line's price, the tax, the order status or the sale's cashier. You only meet a refusal from your store if your till didn't know about the change yet, for example because it was offline.
 
-{/* Code: monorepo next packages/core/src/screens/main/hooks/user-capabilities.ts — canViewCosts (L84) is the only new capability the app gates; no app code reads wcpos_* refusal codes */}
+{/* Code: monorepo next packages/core/src/screens/main/hooks/action-permissions.ts (gone / read-only per row), user-capabilities.ts:111–131; gate sites pos/cart/add-cart-items-menu.tsx:79–100, pos/cart/cells/edit-line-item/form.tsx:208, 233, edit-order-meta/form.tsx:508, 650, orders/refund/modal.tsx:24, orders/edit/modal.tsx:50, order-actions.tsx:59 */}
 
 {/* SHOT: the POS cart for a Cashier without "Reassign a sale's cashier": the read-only cashier field in the Edit order meta dialog (desktop) */}
 
-### "Set by your store" {#set-by-your-store}
+When your store does refuse a change, the till shows a message in red, such as "You are not allowed to give discounts. The price was put back."
 
-{/* SPEC-ONLY: spec §8 / roadmap#630 — the till does not read store settings or locks on next 8 Dec; drop or relabel if not merged */}
-Only a store setting the owner has locked says **Set by your store**. It's read-only too. Store settings are not permissions: the owner sets them once for every cashier. See [Till settings](/settings/checkout/till-settings).
+{/* Code: monorepo next packages/core/src/screens/main/orders/permission-refused-bridge.tsx:17–30, packages/sync-core/src/woo/permission-refusals.ts:24–33, core.json permissions.refused_* */}
+
+Store settings, such as whether the receipt prints automatically, are not permissions, and in 2.1.0 the till doesn't show them as locked. See [Till settings](/settings/checkout/till-settings).
 
 ## During a sale {#during-a-sale}
 
@@ -43,7 +44,9 @@ Your store checks a discount or coupon when the sale reaches it, whatever the ti
 
 ### An open, unpaid sale: only that change is dropped {#open-sale}
 
-If you give a discount or apply a coupon your role may not give, your store drops that one change and saves the rest of the sale. The till shows no message: after its next sync, the discount or coupon is simply gone from the sale.
+If you give a discount or apply a coupon your role may not give, your store drops that one change and saves the rest of the sale. The till puts the sale back as your store saved it and shows "You are not allowed to give discounts. The price was put back." or "You are not allowed to apply coupons. The coupon was removed."
+
+{/* Code: Selling_Guard.php:115–129 (refused[] entries), API/V2/Write_Controller.php:784; monorepo next permission-refused-bridge.tsx:17–30, core.json permissions.refused_discount / refused_coupon */}
 
 {/* SHOT: the POS cart after a sync dropped a discount from an open sale: the line without the discount and the rest of the sale intact, Cashier (desktop) */}
 
@@ -51,7 +54,7 @@ If you give a discount or apply a coupon your role may not give, your store drop
 
 If a sale already carries a payment when it reaches your store, your store never refuses it for a discount or coupon, even when the cashier's role doesn't allow it. It keeps the sale as it was rung up.
 
-It then adds an order note that reads, for example: "Kept without permission because the sale already carries a payment: You are not allowed to give discounts. (by Sam)". Nothing is lost and nothing needs ringing up again. A manager finds the note as shown in [Check a flagged sale](#check-a-flagged-sale).
+It then adds an order note that reads, for example: "Kept without permission because the sale already carries a payment: You are not allowed to give discounts. (by Sam)". The till shows "Kept: this sale already has a payment. The store has noted it." Nothing is lost and nothing needs ringing up again. A manager finds the note as shown in [Check a flagged sale](#check-a-flagged-sale).
 
 This covers the sale as it was paid. A later change to a sale that's already paid, such as a new cashier, is checked like any other change.
 
@@ -63,19 +66,22 @@ Without **Change stock levels**, your store refuses a stock change made in the P
 
 ### Refunds, voids, reopening and status changes {#refused-outright}
 
-{/* SPEC-ONLY: spec §6 / roadmap#626 — enforcement not on next 8 Dec; drop or relabel if not merged */}
-These four reach your store the moment you make them, so your store refuses them outright. The order stays as it was:
+Your store refuses these four outright, and the order stays as it was:
 
-- a refund, without **Refund**
-- voiding an open sale, without **Void an open sale**
-- reopening or editing a completed sale, without **Reopen or edit a completed sale**
-- changing an order's status, without **Change an order's status**
+- a refund, without **Refund**: "You are not allowed to refund sales. Ask a manager."
+- voiding a sale, without **Void an open sale**: "You are not allowed to void sales. Ask a manager." Voiding a sale that already holds a payment needs **Refund** too.
+- reopening or editing a completed sale, without **Reopen or edit a completed sale**: "You are not allowed to reopen sales. Ask a manager."
+- changing an order's status, such as to on hold or pending payment, without **Change an order's status**: "You are not allowed to change the order status. Ask a manager."
+
+The till normally takes away the button or makes the status read-only, so you only see these messages if your till didn't know about the change yet.
+
+{/* Code: Sale_Action_Guard.php:65–69 (refund), 81–96 (judge_push), 120–128 (void needs refund when paid), 160–179 (403 codes); monorepo next permission-refusals.ts:30–33, core.json permissions.refused_void / refused_refund / refused_reopen / refused_status */}
 
 ### Changing a sale's cashier {#reassign}
 
 Without **Reassign a sale's cashier**, the cashier on a sale is read-only, in the POS cart as well as in the order. One thing is still allowed: you may take over a sale as yourself.
 
-Making someone else the cashier needs the permission. If your store refuses it, the cashier stays as it was, and the till shows no message.
+Making someone else the cashier needs the permission. If your store refuses it, the cashier stays as it was. This is the one refusal the till shows no message for.
 
 {/* Code: Order_Writer.php:978–984 (self-claim allowed on any sale, open or paid; another cashier needs the capability; a refused change is dropped without a word); a store change is gated by the filter wcpos_order_store_reassignment_allowed, not by this permission. Spec §6 (paid self-claim refused, till message) differs */}
 
@@ -87,15 +93,11 @@ Some permissions are a whole page of the till:
 |---|---|
 | **Reports** | The page shows **Report access is not permitted**, and your store refuses its figures. |
 | **Store health and logs** | Your store refuses the till's requests for store health and logs. |
-| **POS settings** | Only the menu entry is hidden. The till still holds the settings it needs to sell. |
-| **Orders** | Only the menu entry is hidden. The till still holds the orders it needs to sell. |
-| **Customers** | Only the menu entry is hidden. The till still holds the customers it needs to sell. |
-
-{/* SPEC-ONLY: spec §7 — the till does not hide the POS settings, Orders or Customers page on next 8 Dec; drop or relabel these three rows if not merged */}
-
 {/* Code: Reports_Registry.php:17, app reports.no_access; Registers_Controller.php:89–91, V1/Logs.php:678–683 (rest_forbidden) */}
 
-On the **Access** screen, the POS settings, Orders and Customers rows say they are only hidden at the till.
+On the **Access** screen, the **POS settings**, **Orders** and **Customers** rows say they are only hidden at the till. In 2.1.0 switching them off changes nothing at the till: the pages stay. See [Enforced or Hidden](/manage-store/staff-permissions/enforced-or-hidden#till-only-rows).
+
+{/* Code: monorepo next user-capabilities.ts has no flag for the settings, orders_page or customers_page capabilities, and no app file reads them */}
 
 ## No access at all {#no-access}
 
@@ -135,8 +137,15 @@ Permissions are set per role, never per person. To let one cashier do more than 
 
 | What the cashier sees | The row to switch on |
 |---|---|
-| A discount gone from an open sale after it syncs | **Give a discount (cart or line)** |
-| A coupon gone from an open sale after it syncs | **Apply a coupon** |
+| No **Add discount**, or "You are not allowed to give discounts." | **Give a discount (cart or line)** |
+| No way to add a coupon, or "You are not allowed to apply coupons." | **Apply a coupon** |
+| A line's price is read-only | **Change a line's price** |
+| No way to add a custom item, fee or shipping | **Add a custom item, fee or shipping** |
+| The tax or tax exempt setting is read-only | **Change tax or mark a sale tax exempt** |
+| No **Void**, or "You are not allowed to void sales." | **Void an open sale**, and **Refund** for a sale with a payment |
+| No **Refund**, or "You are not allowed to refund sales." | **Refund** |
+| A completed sale can't be opened, or "You are not allowed to reopen sales." | **Reopen or edit a completed sale** |
+| The order status is read-only, or "You are not allowed to change the order status." | **Change an order's status** |
 | An error when changing stock | **Change stock levels** |
 | An error on **No sale** | **Open the drawer without a sale** |
 | No expected cash or difference when counting | **See expected cash** |
@@ -145,7 +154,10 @@ Permissions are set per role, never per person. To let one cashier do more than 
 | No store health or logs | **Store health and logs** |
 | Cashier read-only | **Reassign a sale's cashier** |
 
-{/* Code: the rows above are the ones enforced or gated on next 8 Dec; the other new rows are SPEC-ONLY (spec §6, §9, §10 / roadmap#626, #631–#633) */}
+{/* Code: monorepo next action-permissions.ts (gone / read-only per row), core.json permissions.refused_*; Sale_Action_Guard.php:160–179; Selling_Guard.php:115–116 */}
+{/* RELEASE-CUT: Change a line's price — store enforcement not merged at 14:00Z 9 Dec; registry still says store tier; lead confirms hidden/relabel before publish */}
+{/* RELEASE-CUT: Add a custom item, fee or shipping — store enforcement not merged at 14:00Z 9 Dec; registry still says store tier; lead confirms hidden/relabel before publish */}
+{/* RELEASE-CUT: Change tax or mark a sale tax exempt — store enforcement not merged at 14:00Z 9 Dec; registry still says store tier; lead confirms hidden/relabel before publish */}
 
 For any other refusal, such as adding or editing a customer, editing products or opening the register, find the row on [Staff Permissions](/manage-store/staff-permissions).
 
