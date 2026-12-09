@@ -31,7 +31,7 @@ The `wcpos_stored_value_init` action and the declared fields on this page are ne
 Stored-value adapters need [WCPOS Pro](../getting-started/pro-license.mdx). WCPOS Pro includes adapters for PW Gift Cards and Smart Coupons store credit.
 :::
 
-{/* SPEC-ONLY: Pro #970 — pro@feat/stored-value-2.1.0:includes/Stored_Value/Boot.php:22,28,34 (the action), PW_Gift_Cards/Adapter.php and Smart_Coupons/Adapter.php (the two adapters). Every section of this page rests on #970 — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Boot.php:22-34 (the action; Pro #970, merged 9 Dec), PW_Gift_Cards/Adapter.php, Smart_Coupons/Adapter.php (the two adapters) */}
 
 What you do, in order:
 
@@ -71,8 +71,11 @@ function acme_gift_cards_pos_register( Registry $registry ) {
 - **Add the listener at load time.** Hook it when your plugin loads, before `init` runs.
 - **Load your provider class inside the callback.** Its interfaces come from WCPOS Pro, so the class can only be loaded when WCPOS Pro is active and the action fires.
 - **The provider is an object.** A closure or a factory callable is refused.
+- **`register()` takes an optional third argument, `$takes_sales`** (default `true`). Pass `false` to keep your provider only for orders it already took value from: the host can still pay, reverse and retry them, and the till can't start a new sale with your cards. The Smart Coupons adapter registers this way while the old WCPOS StoreApps Smart Coupons extension is active.
 - **`register()` returns a `Registration`.** It has `ok` and a list of `errors`. Each error has a `path`, a `code` and `params`. See [Registration errors](#registration-errors).
 - **When registration is refused**, the till can't use your plugin's balances, and nothing else changes.
+
+{/* Code: pro:origin/next:includes/Stored_Value/Registry.php:36-44 (register( array $manifest, array $providers, bool $takes_sales = true )), :173-175, :186-188 (takes_sales()); Smart_Coupons/Adapter.php:114-121 */}
 
 The Smart Coupons adapter that ships in WCPOS Pro, `includes/Stored_Value/Smart_Coupons/Adapter.php`, is a complete example.
 
@@ -110,7 +113,7 @@ The `stored_value` block says how your plugin's value behaves on a WooCommerce o
 - **`coupon_types`** (a list, optional): The WooCommerce coupon types your redemptions use, for example `smart_coupon`. Each type is listed once, and WooCommerce's own `percent`, `fixed_cart` and `fixed_product` are refused.
 - **`tax`** (`before`, `after`, optional): Only with `order_shape: coupon_line`. Whether your coupon line comes off before or after tax, as your plugin is set.
 
-{/* SPEC-ONLY: Pro #970 — Registry.php:89-99 (fixed values), :109-116 (order_shape, restore, partial_refund), :131-137 (coupon_types, tax) — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Registry.php:97-107 (fixed values), :117-124 (order_shape, restore, partial_refund), :139-145 (coupon_types, tax), :251 (bad_coupon_type) */}
 
 ### Order shape {#order-shape}
 
@@ -122,7 +125,8 @@ The `stored_value` block says how your plugin's value behaves on a WooCommerce o
 
 For `reduces_total` and `coupon_line`, your adapter writes that line through [`record_on_order()`](#record-on-order). The host then recalculates the order. The till always shows the redemption as a tender line, for example **Gift card ••••1234: 7.00 taken**, whatever the shape.
 
-{/* SPEC-ONLY: Pro #970 Smart_Coupons/Adapter.php:59 (tax from woocommerce_smart_coupon_apply_before_tax), Smart_Coupons/Provider.php:139-142; app #4067 en/core.json "pos_checkout.stored_value_taken" — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Smart_Coupons/Adapter.php:59 (tax from woocommerce_smart_coupon_apply_before_tax), Smart_Coupons/Provider.php:161-162 */}
+{/* SPEC-ONLY: app #4067 (head ca02e2ffb) open 9 Dec 15:10Z — drop if not merged before release (the till's "… taken" tender line) */}
 
 ### Who gives value back {#restore}
 
@@ -142,7 +146,7 @@ Plugins differ when an order that was never paid, such as a parked till sale, is
 
 </details>
 
-{/* SPEC-ONLY: Pro #970 — Registry.php:81-83 (Credit for both restore values), Sales.php:1297-1311,1364-1387 (restore_unpaid, the by-hand note), Sales.php:2521 void (ledger state only) — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Registry.php:89-91 (Credit for both restore values), Sales.php:2246-2262, :2331-2354 (restore_unpaid, the by-hand note), :3816 (void) */}
 
 ### Partial refunds {#partial-refunds}
 
@@ -151,7 +155,7 @@ Plugins differ when an order that was never paid, such as a parked till sale, is
 
 `partial_refund: proportional` needs `restore: host_call`, because only the host can split a refund.
 
-{/* SPEC-ONLY: Pro #970 — Registry.php:111 (default proportional), :124 (refused with plugin_status) — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Registry.php:119 (default proportional), :132 (refused with plugin_status) */}
 
 ### Combinations the registry refuses {#refused-combinations}
 
@@ -160,7 +164,7 @@ Plugins differ when an order that was never paid, such as a parked till sale, is
 - **`order_shape` other than `payment`, provider without the Order interface** → refused at `stored_value.order_shape`, `method_missing`. Someone must write your line on the order.
 - **`tax` with an `order_shape` other than `coupon_line`** → refused at `stored_value.tax`, `invalid_manifest`.
 
-{/* SPEC-ONLY: Pro #970 — Registry.php:122-139 — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Registry.php:129-148 */}
 
 ## Worked declarations {#worked-declarations}
 
@@ -170,7 +174,7 @@ The two plugins WCPOS Pro supports, and a new plugin that has no order record of
 - **Smart Coupons** — `order_shape: coupon_line` · `coupon_types: smart_coupon` · `tax` from its own setting · `restore: plugin_status` · `restore_unpaid: host` · `partial_refund: none` · `native_triggers: status`
 - **A new plugin** — `order_shape: payment` · `restore: host_call` · `partial_refund: proportional`
 
-{/* SPEC-ONLY: Pro #970 — PW_Gift_Cards/Adapter.php:34-62, Smart_Coupons/Adapter.php:30-62 — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/PW_Gift_Cards/Adapter.php:34-62, Smart_Coupons/Adapter.php:30-62 */}
 
 PW Gift Cards and Smart Coupons keep their own way: the order carries their own line, and their own status hooks give value back on a cancel, a `refunded` status or a `failed` status. A new plugin with no line of its own lets the host write the order and give value back.
 
@@ -272,7 +276,7 @@ public function guard( \WC_Order $order, Guard_Context $context ): ?callable {
 
 The host calls `guard()` before your hooks run and calls the returned callable after the status change. With a `host_call` guard, the host's ledger stays the only record of what moved.
 
-{/* SPEC-ONLY: Pro #970 — PW_Gift_Cards/Provider.php:268-270 (guard returns null) — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/PW_Gift_Cards/Provider.php:410-412 (guard returns null) */}
 
 ## Provider interfaces {#interfaces}
 
@@ -288,7 +292,7 @@ All are in the namespace `WCPOS\WooCommercePOSPro\Stored_Value`. Each one extend
 | `Stored_Value_Provider_Cache` | `forget( Instrument ): void` | Your plugin caches balances outside the database. The host calls it after it rolls back |
 | `Stored_Value_Provider_Lock` | `lock_name( Instrument ): string` | Your plugin's own balance writers take a named MySQL lock. The host holds the same name, 1 to 64 characters, until it commits |
 
-{/* SPEC-ONLY: Pro #970 — includes/Stored_Value/Stored_Value_Provider_*.php — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Stored_Value_Provider*.php */}
 
 ### The value objects {#value-objects}
 
@@ -323,9 +327,7 @@ Make `lines_on_order()` report exactly the amount `record_on_order()` wrote. The
 
 :::
 
-{/* SPEC-ONLY: L2b1-order-bound-confirm.md step 3 post-condition; Pro #970 Sales.php confirm (only below value throws line_mismatch) — not on next 8 Dec; confirm on merge, drop if cut */}
-
-{/* SPEC-ONLY: Pro #970 — Stored_Value_Provider_Order.php, Sales.php quote (dry run) and confirm (line_mismatch) — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Stored_Value_Provider_Order.php, Sales.php:898 (quote dry run), :1252-1257 (confirm: only a lower amount throws line_mismatch) */}
 
 ## What the host calls, and when {#verbs}
 
@@ -337,7 +339,7 @@ The till's steps are quote, confirm, unconfirm and void. Each one calls your pro
 - **Cancel or refund, with `host_call`** — after the order is paid, gives value back from its ledger. Calls `balance()`, `credit()`, and `debit()` to take value back.
 - **Status change on a till order** — calls `guard()` before your plugin's status hooks run.
 
-{/* SPEC-ONLY: Pro #970 — Sales.php quote/confirm/unconfirm/void; Holds.php:21 (TTL 600) — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Sales.php:632 (quote), :1021 (confirm), :3800 (unconfirm), :3816 (void); Holds.php:21 (TTL 600) */}
 
 Every call also follows these rules:
 
@@ -384,9 +386,10 @@ The host gives these codes itself, so you don't need to: `instrument_not_found` 
 <details>
 <summary>Can I add a code of my own?</summary>
 
-No. The list of codes is fixed by the contract, so the till always has a message for the cashier. A new code arrives only with a new version of the contract.
+No. The till has a message for each code in the contract, and a new code arrives only with a new version of the contract. WCPOS Pro doesn't stop you throwing another code, but the till shows it only as **The store refused this card.**
 
-{/* SPEC-ONLY: closed catalogue — designs/v8.md §8.2 and contract/contract.d.ts:31 ErrorCode; Pro #970 Sales.php passes any Pos_Error code through unchanged; app #4067 refusal.ts maps unknown codes to "The store refused this card." — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Pos_Error.php:36 (any code accepted); closed list: designs/v8.md §8.2, contract/contract.d.ts:31 ErrorCode */}
+{/* SPEC-ONLY: app #4067 (head ca02e2ffb, refusal.ts; core.json:2962) open 9 Dec 15:10Z — drop if not merged before release */}
 
 </details>
 
@@ -412,7 +415,7 @@ When `register()` refuses, each error in `$result->errors` names the field at fa
 - **`stored_value.<field>`** — code `capability_missing` · params `value`. A declared field is missing or has a value 2.1.0 doesn't accept.
 - **`stored_value.recovery`** — code `capability_missing` · params `needs: innodb` or `needs: ledger`. A table isn't InnoDB, or the host's ledger table couldn't be created.
 
-{/* SPEC-ONLY: Pro #970 — Registry.php:36-158 — not on next 8 Dec; confirm on merge, drop if cut */}
+{/* Code: pro:origin/next:includes/Stored_Value/Registry.php:44-175 (:51 duplicate, :65 provider_factory, :152-164 needs innodb / ledger) */}
 
 ## A coupon type the store works out {#coupon-types}
 
