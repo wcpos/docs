@@ -11,10 +11,10 @@ import LinkCard from '@site/src/components/LinkCard';
 From WCPOS 2.1.0, the owner decides on the **Access** screen what each role may do at the till: give a discount, refund, void, open the drawer and more. This page is for two people: the cashier who meets a refusal at the till, and the owner they send this link to.
 
 :::tip Cashier in the middle of a sale?
-Nothing you have rung up is lost. A discount or coupon your role may not give is dropped from an open sale and the rest is saved, and a sale the customer has already paid for is always saved. What to do next is [just below](#ask-a-manager).
+Nothing you have rung up is lost. A discount, price, coupon, custom line or tax change your role may not make is dropped from an open sale and the rest is saved, and a sale the customer has already paid for is always saved. What to do next is [just below](#ask-a-manager).
 :::
 
-{/* Code: Selling_Guard.php:115–116, Write_Controller.php:423–533 (open sale: the change is dropped, the rest saved); Order_Writer.php:342–343, Order_Notes.php:35–41 (paid sale kept and noted) */}
+{/* Code: Order_Writer.php:93, 708 → Selling_Guard (open sale: the change is dropped, the rest saved); Order_Writer.php:342–366, Order_Notes.php add_unpermitted_change_note (paid sale kept and noted) */}
 
 ## Ask a manager {#ask-a-manager}
 
@@ -32,27 +32,29 @@ Usually the till doesn't offer what your role can't do. A button or menu entry i
 
 {/* SHOT: the POS cart for a Cashier without "Reassign a sale's cashier": the read-only cashier field in the Edit order meta dialog (desktop) */}
 
-When your store does refuse a change, the till shows a message in red, such as "You are not allowed to give discounts. The price was put back."
+When your store does refuse a change, the till shows a message in red, such as "You are not allowed to give discounts. The price was put back." Every message is in [The messages, one by one](#messages).
 
 {/* Code: monorepo next packages/core/src/screens/main/orders/permission-refused-bridge.tsx:17–30, packages/sync-core/src/woo/permission-refusals.ts:24–33, core.json permissions.refused_* */}
 
-Store settings, such as whether the receipt prints automatically, are not permissions, and in 2.1.0 the till doesn't show them as locked. See [Till settings](/settings/checkout/till-settings).
+Store settings, such as whether the receipt prints automatically, are not permissions. A setting the owner locked shows read-only at the till, marked **Set by your store**. See [Till settings](/settings/checkout/till-settings).
+
+{/* Code: monorepo next core.json:3198 settings.set_by_your_store, pos/cart/ui-settings-form.tsx (#4078) */}
 
 ## During a sale {#during-a-sale}
 
-Your store checks a discount or coupon when the sale reaches it, whatever the till showed, and what it does depends on whether the sale is paid. A stock change or **No sale** is checked the moment you make it.
+Your store checks a discount, price, coupon, custom line or tax change when the sale reaches it, whatever the till showed, and what it does depends on whether the sale is paid. A stock change or **No sale** is checked the moment you make it.
 
 ### An open, unpaid sale: only that change is dropped {#open-sale}
 
-If you give a discount or apply a coupon your role may not give, your store drops that one change and saves the rest of the sale. The till puts the sale back as your store saved it and shows "You are not allowed to give discounts. The price was put back." or "You are not allowed to apply coupons. The coupon was removed."
+If you make one of those changes and your role may not, your store drops that one change and saves the rest of the sale. A changed price or tax goes back to what it was, a new coupon comes off, and a new custom item, fee or shipping line is taken out. The till puts the sale back as your store saved it and says what happened, such as "You are not allowed to apply coupons. The coupon was removed."
 
-{/* Code: Selling_Guard.php:115–129 (refused[] entries), API/V2/Write_Controller.php:784; monorepo next permission-refused-bridge.tsx:17–30, core.json permissions.refused_discount / refused_coupon */}
+{/* Code: Order_Writer.php:93, 708 → Selling_Guard judge_prices, judge_custom_lines, judge_taxes, coupons; result messages Selling_Guard.php:925–931, 1025–1026; monorepo next permission-refused-bridge.tsx:17–30 */}
 
 {/* SHOT: the POS cart after a sync dropped a discount from an open sale: the line without the discount and the rest of the sale intact, Cashier (desktop) */}
 
 ### A paid sale is never refused {#paid-sale}
 
-If a sale already carries a payment when it reaches your store, your store never refuses it for a discount or coupon, even when the cashier's role doesn't allow it. It keeps the sale as it was rung up.
+If a sale already carries a payment when it reaches your store, your store never refuses it for a discount, price, coupon, custom line or tax change, even when the cashier's role doesn't allow it. It keeps the sale as it was rung up.
 
 It then adds an order note that reads, for example: "Kept without permission because the sale already carries a payment: You are not allowed to give discounts. (by Sam)". The till shows "Kept: this sale already has a payment. The store has noted it." Nothing is lost and nothing needs ringing up again. A manager finds the note as shown in [Check a flagged sale](#check-a-flagged-sale).
 
@@ -76,6 +78,28 @@ Your store refuses these four outright, and the order stays as it was:
 The till normally takes away the button or makes the status read-only, so you only see these messages if your till didn't know about the change yet.
 
 {/* Code: Sale_Action_Guard.php:65–69 (refund), 81–96 (judge_push), 120–128 (void needs refund when paid), 160–179 (403 codes); monorepo next permission-refusals.ts:30–33, core.json permissions.refused_void / refused_refund / refused_reopen / refused_status */}
+
+### The messages, one by one {#messages}
+
+Each refusal has a code. The till shows the message in the first column; the code is what your store writes in its POS log and what a manager can search for.
+
+| The till shows | Row the role is missing | Code |
+|---|---|---|
+| "You are not allowed to give discounts. The price was put back." | **Give a discount (cart or line)** | `wcpos_discount_not_permitted` |
+| "You are not allowed to change prices. The price was put back." | **Change a line's price** | `wcpos_price_not_permitted` |
+| "You are not allowed to apply coupons. The coupon was removed." | **Apply a coupon** | `wcpos_coupon_not_permitted` |
+| "You are not allowed to add custom items. The item was removed." | **Add a custom item, fee or shipping** | `wcpos_custom_line_not_permitted` |
+| "You are not allowed to change tax. The tax was put back." | **Change tax or mark a sale tax exempt** | `wcpos_tax_not_permitted` |
+| "You are not allowed to void sales. Ask a manager." | **Void an open sale**, and **Refund** for a sale with a payment | `wcpos_void_not_permitted` |
+| "You are not allowed to refund sales. Ask a manager." | **Refund** | `wcpos_refund_not_permitted` |
+| "You are not allowed to reopen sales. Ask a manager." | **Reopen or edit a completed sale** | `wcpos_reopen_not_permitted` |
+| "You are not allowed to change the order status. Ask a manager." | **Change an order's status** | `wcpos_order_status_not_permitted` |
+
+On a sale that already carries a payment, the first five never show. The till shows "Kept: this sale already has a payment. The store has noted it." instead. If the store refuses something the till has no message for, it shows "The store did not save a change you are not allowed to make."
+
+A refused stock change answers `wcpos_cannot_edit_stock`, and a refused **No sale** answers `wcpos_cannot_open_drawer`.
+
+{/* Code: monorepo next core.json:3272–3283 (permissions.refused_*), permission-refusals.ts:24–33, orders/permission-refused-bridge.tsx:25–27; woocommerce-pos next Selling_Guard.php:925–931, 1025–1026, Sale_Action_Guard.php:160–179, Stock_Edit_Guard.php:65, V2/Sessions_Controller.php:423 */}
 
 ### Changing a sale's cashier {#reassign}
 
@@ -113,7 +137,7 @@ Nothing on the device is deleted. Once the owner gives the role its access back,
 <details>
 <summary>An offline till and permission changes</summary>
 
-A till that's online learns about a change to its cashier's permissions the next time it syncs with your store. A till that's offline keeps the permissions it last knew, for as long as it's offline. Your store still checks a discount, coupon, stock change or **No sale** when it arrives, by the rules above. That's how a paid sale can arrive with a discount the cashier's role no longer allows.
+A till that's online learns about a change to its cashier's permissions the next time it syncs with your store. A till that's offline keeps the permissions it last knew, for as long as it's offline. Your store still checks a discount, price, coupon, custom line, tax change, stock change or **No sale** when it arrives, by the rules above. That's how a paid sale can arrive with a discount the cashier's role no longer allows.
 
 A hidden browser tab doesn't talk to your store, so it learns when it's next on screen.
 
@@ -139,9 +163,9 @@ Permissions are set per role, never per person. To let one cashier do more than 
 |---|---|
 | No **Add discount**, or "You are not allowed to give discounts." | **Give a discount (cart or line)** |
 | No way to add a coupon, or "You are not allowed to apply coupons." | **Apply a coupon** |
-| A line's price is read-only | **Change a line's price** |
-| No way to add a custom item, fee or shipping | **Add a custom item, fee or shipping** |
-| The tax or tax exempt setting is read-only | **Change tax or mark a sale tax exempt** |
+| A line's price is read-only, or "You are not allowed to change prices." | **Change a line's price** |
+| No way to add a custom item, fee or shipping, or "You are not allowed to add custom items." | **Add a custom item, fee or shipping** |
+| The tax or tax exempt setting is read-only, or "You are not allowed to change tax." | **Change tax or mark a sale tax exempt** |
 | No **Void**, or "You are not allowed to void sales." | **Void an open sale**, and **Refund** for a sale with a payment |
 | No **Refund**, or "You are not allowed to refund sales." | **Refund** |
 | A completed sale can't be opened, or "You are not allowed to reopen sales." | **Reopen or edit a completed sale** |
@@ -150,14 +174,12 @@ Permissions are set per role, never per person. To let one cashier do more than 
 | An error on **No sale** | **Open the drawer without a sale** |
 | No expected cash or difference when counting | **See expected cash** |
 | No cost, profit or margin | **See cost, profit and margin** |
+| No customer email, phone or street address | **See customer contact details** |
 | **Report access is not permitted** | **Reports** |
 | No store health or logs | **Store health and logs** |
 | Cashier read-only | **Reassign a sale's cashier** |
 
-{/* Code: monorepo next action-permissions.ts (gone / read-only per row), core.json permissions.refused_*; Sale_Action_Guard.php:160–179; Selling_Guard.php:115–116 */}
-{/* RELEASE-CUT: Change a line's price — server check planned with woocommerce-pos #2986 (desk 9 Dec); if it merges, say the store refuses it; if not, keep 'only hidden at the till' */}
-{/* RELEASE-CUT: Add a custom item, fee or shipping — server check planned with woocommerce-pos #2986 (desk 9 Dec); if it merges, say the store refuses it; if not, keep 'only hidden at the till' */}
-{/* RELEASE-CUT: Change tax or mark a sale tax exempt — server check planned with woocommerce-pos #2986 (desk 9 Dec); if it merges, say the store refuses it; if not, keep 'only hidden at the till' */}
+{/* Code: monorepo next action-permissions.ts (gone / read-only per row), core.json:3272–3283 permissions.refused_*; Sale_Action_Guard.php:160–179; Selling_Guard.php:925–931, 1025–1026; Withheld_Fields.php:33, 46 */}
 
 For any other refusal, such as adding or editing a customer, editing products or opening the register, find the row on [Staff Permissions](/manage-store/staff-permissions).
 
@@ -165,7 +187,7 @@ A sale's cashier only becomes read-only: the cashier can still see who it is. To
 
 ### Check a flagged sale {#check-a-flagged-sale}
 
-{/* Code: Order_Notes.php:35–41 (order note), Order_Writer.php:343 (log line) */}
+{/* Code: Order_Notes.php add_unpermitted_change_note (order note), Order_Writer.php:364–366 (one note and one log line per permission kept) */}
 
 The flag is written in two places:
 

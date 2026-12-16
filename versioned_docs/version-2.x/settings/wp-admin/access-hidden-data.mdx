@@ -2,13 +2,13 @@
 title: Data a Role Can't See
 slug: /manage-store/staff-permissions/hidden-data
 sidebar_label: Data a Role Can't See
-description: "Hide cost, profit and margin, or expected cash, from a role: what the cashier no longer sees, what your store still records, and what changes on the till."
+description: "Hide cost, profit and margin, expected cash or customers' contact details from a role: what the cashier no longer sees, what your store still records, and why an old sale's cost can change."
 ---
 
 import LinkCards from '@site/src/components/LinkCards';
 import LinkCard from '@site/src/components/LinkCard';
 
-From WCPOS 2.1.0, two permissions on the **Access** screen control what a role can *see*, not what it can do. Switch **See cost, profit and margin** off and your store stops sending cost to the role's tills. The till can't show what it never receives.
+From WCPOS 2.1.0, three permissions on the **Access** screen control what a role can *see*, not what it can do. Switch **See cost, profit and margin** off and your store stops sending cost to the role's tills. The till can't show what it never receives.
 
 Something missing from your till? See [If something goes wrong](#goes-wrong).
 
@@ -16,25 +16,28 @@ Something missing from your till? See [If something goes wrong](#goes-wrong).
 | --- | --- | --- |
 | **See cost, profit and margin** | Products | Product cost, so no cost, profit or margin anywhere in the POS |
 | **See expected cash** | Cash | What the drawer should hold, so the cashier counts blind |
+| **See customer contact details** | Customers | Customers' email, phone, company and street addresses |
 
-{/* Code: Withheld_Fields (cost), V2/Closures_Controller.php:84–125 (expected cash) */}
+{/* Code: Withheld_Fields.php (cost; CUSTOMER_DETAILS :33, keys :46), V2/Closures_Controller.php:84–125 (expected cash) */}
 
-**See customer contact details** and **See other cashiers' sales** are on the Access screen too, but in 2.1.0 they have no effect: see [Contact details and other cashiers' sales](#customer-details).
+**See other cashiers' sales** is different: in 2.1.0 the till only hides other cashiers' sales, and your store still sends them. See [Contact details and other cashiers' sales](#customer-details).
 
-**See cost, profit and margin** starts switched on for every role that can use the POS. **See expected cash** starts on only for roles that had **Reports** before 2.1.0: see [See expected cash](#expected-cash). Nothing changes in your store until you switch one off. You change them per role on the **Access** screen, in **WP Admin > POS > Settings**: see [Staff Permissions](/manage-store/staff-permissions).
+**See cost, profit and margin** and **See customer contact details** start switched on for every role that can use the POS. **See expected cash** starts on only for roles that had **Reports** before 2.1.0: see [See expected cash](#expected-cash). Nothing changes in your store until you switch one off. You change them per role on the **Access** screen, in **WP Admin > POS > Settings**: see [Staff Permissions](/manage-store/staff-permissions).
 
 If WCPOS is deactivated and activated again, **See cost, profit and margin** is switched back on for every role that can use the POS, even where you had switched it off. Check the **Access** screen after reactivating.
-{/* CODE-VS-SPEC: Free next Activator.php:115-133,150-153,186-195 (activation runs a full role sync; the guard at :160-168 runs on upgrade only); conflicts with spec §2 rule 4 — reported to the plugin lane 5 Dec; drop this paragraph if the plugin fixes it */}
+{/* CODE-VS-SPEC: Free next Activator.php:162–189 (single_activate with full_role_sync repairs every default, introduced rows included; only an upgrade skips them); conflicts with spec §2 rule 4 — reported to the plugin lane 5 Dec; drop this paragraph if the plugin fixes it */}
 
 <details>
 <summary>A user given POS access on their own account, not through a role</summary>
 
-The update grants these permissions to roles only. If a role-editor plugin gave someone **Use the POS** on their own account rather than through their role, they don't get the new permissions, so their till hides that data. Give them the permissions the same way, or move them to a role that has them.
+If a role-editor plugin gave someone **Use the POS** on their own account rather than through their role, the update gives them the new permissions on their account too, unless their role already gives them or that permission is switched off on their account.
+
+{/* Code: Free next Activator.php:672–766 grant_introduced_capabilities, user_takes_grant (#3012) */}
 
 </details>
 
-:::tip Your store enforces cost and expected cash
-The till hiding cost is only the visible half. Your store itself leaves cost, and expected cash, out of everything it sends to that role's tills, so no screen, export or printout in the POS can show them. For the difference between this and a setting that is only hidden at the till, see [Enforced or hidden](/manage-store/staff-permissions/enforced-or-hidden).
+:::tip Your store enforces all three
+The till hiding cost is only the visible half. Your store itself leaves cost, expected cash and contact details out of everything it sends to that role's tills, so no screen, export or printout in the POS can show them. For the difference between this and a setting that is only hidden at the till, see [Enforced or hidden](/manage-store/staff-permissions/enforced-or-hidden).
 :::
 
 ## Cost, profit and margin {#cost}
@@ -81,7 +84,15 @@ The permission covers the POS: the till, and any request signed in through the P
 
 ## A sale's cost isn't frozen {#historical-cost}
 
-A sale's recorded cost is not frozen. Every time WooCommerce works out a sale's totals again, it costs each line again at its product's **current** cost, not the cost on the day of the sale. A line whose product was deleted keeps the cost it had. So the profit on an old sale can change if you change a product's cost and the sale is later edited or refunded.
+WooCommerce costs a sale's lines again, at each product's **current** cost, whenever it works out the sale's totals again. That happens when you:
+
+- reopen a completed sale and edit it
+- change a line, or the customer's address, on an open or reopened sale
+- apply a coupon again
+- add or change a tip, so the total is worked out again
+- refund the sale, every time
+
+So once a past sale is edited or refunded, its cost and profit are no longer what they were on the day of the sale. A line whose product was deleted keeps the cost it had.
 
 This is how WooCommerce works, with or without WCPOS. WCPOS 2.1.0 doesn't promise the cost a sale had when it was rung up, and switching **See cost, profit and margin** off doesn't change this either way.
 
@@ -89,17 +100,6 @@ This is how WooCommerce works, with or without WCPOS. WCPOS 2.1.0 doesn't promis
 <summary>An example: a refund after a cost change</summary>
 
 You sell a mug that costs you 6.42, and the sale records a cost of 6.42. Next month your supplier puts the price up and you change the mug's cost to 10.00. Then the customer brings the mug back and you refund it. The refund costs the sale again, so the mug's line on the sale now records 10.00, not 6.42.
-
-</details>
-
-<details>
-<summary>What makes WooCommerce cost a sale again</summary>
-
-- reopening a completed sale and editing it
-- changing a line, or changing the customer's address on an open or reopened sale
-- applying a coupon again
-- adding or changing a tip, so the total is worked out again
-- every refund
 
 </details>
 
@@ -124,11 +124,18 @@ In 2.1.0 the till doesn't throw away and download its data again when a permissi
 
 ## Contact details and other cashiers' sales {#customer-details}
 
-**See customer contact details**, in the **Customers** group, and **See other cashiers' sales**, in the **After the sale** group, change nothing in 2.1.0. Switched off, the till still shows customers' email addresses, phone numbers and addresses, and every sale it holds.
+**See customer contact details** is in the **Customers** group. Switched off, your store leaves each customer's email, phone, company and street addresses, billing and shipping, out of what it sends to the role's tills. Names, city, state, postcode and country still arrive, because the till works out tax from them.
 
-{/* Code: monorepo next user-capabilities.ts has no flag for view_woocommerce_pos_customer_details or view_woocommerce_pos_others_sales; no store guard reads them on woocommerce-pos next (Permission_Registry.php:243, 253) */}
-{/* RELEASE-CUT: See other cashiers' sales — row is hidden from the Access screen at release unless enforced first (desk 9 Dec); delete this row's text when the plugin hide PR merges */}
-{/* RELEASE-CUT: See customer contact details — row is hidden from the Access screen at release unless enforced first (desk 9 Dec); delete this row's text when the plugin hide PR merges */}
+- **Search**: the till can't find a customer by email, and sorting by email sorts by name instead.
+- **Typing details**: the cashier can still type contact details for a customer, and they are saved. A field the till leaves blank doesn't wipe what your store has.
+- **Emailing a receipt**: the email box can stay empty. The dialog reads "Leave blank to send it to the customer's email on file." If there is none, it says "No email on file for this customer. Type one to send the receipt."
+- **WP Admin** is unchanged, as for cost.
+
+{/* Code: woocommerce-pos next Withheld_Fields.php:33, 46 (keys), :212 (a withheld key is dropped from a request only when empty), :282–308 (no email search or order); monorepo next user-capabilities.ts:116, core.json receipt.email_on_file_help, receipt.email_no_recipient (#4072) */}
+
+**See other cashiers' sales** is in the **After the sale** group. In 2.1.0 it is only hidden at the till: switched off, the **Orders** list opens on the cashier's own sales with no cashier filter, and **Reports** loses its cashier chip. Your store still sends every sale to the till, and **Reports** still counts every cashier's sales.
+
+{/* Code: monorepo next user-capabilities.ts:118, orders/index.tsx:300–303, orders/filter-bar.tsx:83, reports/hero/index.tsx:363; no server scope reads view_others_woocommerce_pos_sales on woocommerce-pos or woocommerce-pos-pro next */}
 
 The register's figures aren't affected by either. The X-report and the closure count every sale on the register. Who sees those is set by **See expected cash** and **Reports**.
 
@@ -143,6 +150,8 @@ Until 2.1.0 a cashier counted blind when their role didn't have **Reports**. Aft
 ## If something goes wrong {#goes-wrong}
 
 **The cost column, or a report's Profit and Margin % columns, are gone.** Your role doesn't have **See cost, profit and margin**. If you should see cost, ask an administrator to switch it on for your role on the **Access** screen.
+
+**A customer's email, phone or address is missing.** Your role doesn't have **See customer contact details**. Names and the city still show. To email a receipt, leave the address blank and it goes to the email on file.
 
 **An administrator switched a permission back on, but your till hasn't changed.** The till picks up the change at its next sync. To check at once, open **Store health** and, under **Permissions**, press **Refresh permissions**. If it says "Offline. The last known permissions are kept.", the till picks up the change when it reconnects.
 
