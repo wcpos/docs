@@ -1,33 +1,63 @@
 ---
-title: "HOST151：缓存向不同用户返回相同数据"
+title: "HOST151：主机缓存可能混淆店铺数据"
 sidebar_label: HOST151
-description: "主机缓存可能将一个人的店铺数据返回给另一个人。"
+description: "主机缓存可能将一个人的店铺数据返回给另一个人，因此应用无法连接。请负责维护网站的人停止缓存店铺数据。"
 ---
 
+import LinkCards from '@site/src/components/LinkCards';
+import LinkCard from '@site/src/components/LinkCard';
+import SupportContact from '@site/src/components/SupportContact';
 import ErrorMeta from '@site/src/components/ErrorMeta';
 
-## 这意味着什么 {#what-this-means}
+**症状：** 连接时，**连接** 下方的红色文字显示“此店铺的主机配置正在阻止应用 — 详情页面列出了确切原因和解决方法。”，并附有指向此页面的 **了解详情** 链接。
 
-主机缓存可能将一个人的店铺数据返回给另一个人。
+**现在请这样做：** 请负责维护网站的人停止缓存店铺的响应，然后重新连接。
 
-此设备上的数据没有丢失。请主机服务商停止缓存店铺 API（包括 `/wp-json/` 和 `?rest_route=` 两种地址）。如果 WCPOS 未能连接，请在处理后重新连接。
+## 在收银机端处理 {#at-the-till}
 
-缓存层在返回已存储的 REST API 响应时，没有核对请求者的身份：应用发送了两个使用不同身份认证信息的探测请求，却两次都收到了第一个请求的响应。对于营业中的店铺，这意味着一名收银员可能看到另一名收银员的数据。这是主机层的问题；WordPress 本身始终按用户返回响应。
+1. 将此页面链接发送给负责维护网站的人。他们必须停止缓存店铺的响应。
+2. 他们更改缓存设置并清除缓存后，输入 **您的店铺地址**，然后再次按 **连接**。
+3. **如果连接成功：** 继续销售。
+4. **如果红色文字再次出现：** 缓存仍在返回店铺的响应。请再次告知他们。
 
-发生这种情况时，应用会重试，并在每个请求中附带唯一的缓存键。如果验证表明该键可以绕过缓存，WCPOS 就会建立连接，并继续发送此键；此时，这条记录是提醒您仍需修复缓存的警告。如果无法确认连接安全，WCPOS 会在缓存修复前保持断开。
+## 数据会丢失吗？ {#your-data}
 
-## 您的数据 {#your-data}
+不会。此设备上的数据不会丢失。为避免将一个人的数据显示给另一个人，WCPOS 会拒绝连接。此设备上已有的数据会保留，并在连接成功后发送。
 
-此设备上的数据没有丢失。如果 WCPOS 无法确认连接安全，就不会连接，以免将一个人的数据显示给另一个人；设备上已有的数据会保留，并在连接成功后发送。
+## 问题仍然存在时 {#keeps-happening}
 
-## 故障排除 {#troubleshoot}
+店铺前端的缓存会在不检查请求者身份的情况下返回已存储的响应，因此一名收银员可能看到另一名收银员的数据。只有负责维护网站的人才能解决此问题。
 
-**供主机服务商或网站管理员处理**——即使 WCPOS 已绕过缓存成功连接，也必须在主机上修复缓存：
+<details>
+<summary>供负责维护网站的人查看</summary>
 
-1. 将店铺的 REST API 路径（/wp-json/ 和 /?rest_route=）排除在页面缓存之外：在 LiteSpeed 上禁用 REST 缓存或添加不缓存规则；在 WP Engine 上将 WooCommerce 的排除范围扩展到 /wp-json/wcpos 及 ?rest_route= 形式的地址；在 Sucuri 上将缓存级别设置为遵循 Cache-Control。
-2. 店铺 API 已经发送了 Cache-Control: no-store 和 Vary: Authorization，但缓存层忽略了它们；请提醒主机服务商检查这些响应头。
-3. 修改缓存设置后，请清空缓存。如果 WCPOS 未能连接，请重新连接。
+两个使用不同身份验证信息的检查请求都收到了第一个请求的响应。WordPress 始终按用户返回响应，因此这是主机缓存重复返回旧响应所致。即使 WCPOS 已连接，也请修复此问题。
 
-## 详细信息 {#details}
+1. 将 `/wp-json/` 和 `/?rest_route=` 排除在页面缓存之外。LiteSpeed：禁用 REST 缓存或添加不缓存规则。WP Engine：将 WooCommerce 排除范围扩展到 `/wp-json/wcpos` 和 `?rest_route=` 形式的地址。Sucuri：将缓存级别设置为遵循 Cache-Control。
+2. 店铺的 API 已发送 `Cache-Control: no-store` 和 `Vary: Authorization`；缓存忽略了这些标头。请让主机服务商检查并遵循这些标头。
+3. 更改设置后清除缓存，然后让收银机重新连接。
+
+</details>
+
+## 还是无法解决？ {#still-stuck}
+
+如果清除缓存后 WCPOS 仍无法连接，请告知支持人员错误代码以及问题发生的时间。
+
+<SupportContact />
+
+<details>
+<summary>供支持人员查看的代码详情</summary>
 
 <ErrorMeta code="HOST151" />
+
+如果每个请求都带有唯一缓存键，且重试请求未受影响，WCPOS 就会连接、保留该键，并将此代码记录为警告，不显示弹出窗口。否则，WCPOS 会阻止连接。
+
+</details>
+
+## 相关文档 {#related-documentation}
+
+<LinkCards>
+  <LinkCard to="/getting-started/connect-store" title="连接到您的店铺" description="输入您的店铺地址" />
+  <LinkCard to="/troubleshooting/common-problems/response-error" title="响应错误" description="店铺无法连接的其他原因" />
+  <LinkCard to="/troubleshooting/contact-support" title="联系支持" description="联系我们" />
+</LinkCards>
