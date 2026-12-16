@@ -8,18 +8,13 @@ description: "Make every till in your store behave the same: set the receipt, qu
 import LinkCards from '@site/src/components/LinkCards';
 import LinkCard from '@site/src/components/LinkCard';
 
-{/* Code: the WP Admin table and the store record are merged on Free next (#2953, #2954; Store.php defaults; packages/settings/src/screens/checkout/till-settings.tsx; strings wp-admin-settings.json:147–163). The till side, roadmap#630, is not on monorepo next 9 Dec (no read of till settings or locks in packages; services/till-lock/pin-settings.ts:21–27), so this page says what WP Admin does and that tills don't read these yet */}
+{/* Code: the WP Admin table and the store record are on Free next (#2953, #2954; Store.php defaults; packages/settings/src/screens/checkout/till-settings.tsx; strings wp-admin-settings.json:147–163). The till side, roadmap#630, is on monorepo next (#4078): packages/core/src/screens/main/contexts/ui-settings/till-settings.ts, packages/query/src/user-db/till-setting-locks.ts */}
 
 **WP admin:** `WP Admin > POS > Settings > Checkout`, the **Till settings** table.
 
-Some settings at the till, such as whether the receipt shows after checkout, are each cashier's own choice on their own till. **Till settings** let you choose the value every till in the store starts with, and decide whether cashiers may change it. Once tills read till settings, a locked setting is the same on every till.
+Some settings at the till, such as whether the receipt shows after checkout, are each cashier's own choice on their own till. **Till settings** let you choose the value every till in the store starts with, and decide whether cashiers may change it. A locked setting is the same on every till, and the till shows it read-only.
 
 Till settings are new in WCPOS 2.1.0. You set them in WP Admin only: nothing in the POS app changes them.
-
-{/* RELEASE-CUT: the till reading Till settings and locks planned for 2.1.0 (roadmap#630, open 9 Dec); rewrite the 'tills don't read till settings yet' text when it merges */}
-:::caution Tills don't use these values yet
-In 2.1.0 your store keeps the values and locks you set here, but tills don't read them yet. Each cashier's own settings on their till decide, as before.
-:::
 
 ## The Till settings table {#table}
 
@@ -75,7 +70,14 @@ The first three are new store values. The last three already come from your stor
 
 ## Which value a till uses {#which-value}
 
-In 2.1.0 tills don't read till settings yet, so the value a cashier set on their own till, or the POS app's own default, is what the till uses. The store's values and locks you save here are kept for when tills read them.
+- **Locked:** your store's value, on every till.
+- **Unlocked:** the value the cashier picked on their own till. If they never picked one, your store's value.
+
+For **Default customer**, **Currency and number formatting** and **Tax display and price suffix**, locking puts your store's value on the till and puts the cashier's own value aside. Unlock it and the till gets the cashier's value back. [**Restore server settings**](../store/general.mdx#restore-server-settings) at the till throws the set-aside value away.
+
+A till picks up a change you save here at its next sync, or at once when the cashier presses **Refresh permissions** in **Store health**.
+
+{/* Code: monorepo next till-settings.ts resolveCartTillSettings (locked: store; unlocked: own, else store, else app default), till-setting-locks.ts getTillSettingLockPatch (stash once on lock, give back on unlock), settings/general.tsx (Restore server settings discards the stash) */}
 
 ## Lock the till {#lock-the-till}
 
@@ -83,7 +85,7 @@ Below the table, the same screen has one store-only setting, with no **Cashiers 
 
 - **Lock the till**: **Never**, **After each sale**, **After 1 minute**, **After 5 minutes**, **After 15 minutes** or **After 30 minutes**. **Never** by default.
 
-{/* Code: Free next packages/settings/src/screens/checkout/till-settings.tsx (Lock the till select; the Cashier PINs toggle was removed by woocommerce-pos#3057), Store.php (lock_after 'never') */}
+{/* Code: Free next packages/settings/src/screens/checkout/till-settings.tsx:214–224 (Lock the till select; woocommerce-pos#3057 hides the related toggle), Store.php (lock_after 'never'); monorepo next services/till-lock/ returns its settings switched off, so the app doesn't act on lock_after */}
 
 In 2.1.0 tills don't act on this setting yet.
 
@@ -94,20 +96,30 @@ Nothing changes at your tills until you change something here.
 - The three new store values start at the POS app's defaults: receipt shown, not printed, keys at 5%, 10% and 15%.
   {/* Code: Free next Store.php defaults (auto_show_receipt true, auto_print_receipt false, quick_discounts 5/10/15, every lock off) */}
 - Every setting starts unlocked, with **Cashiers can change** on.
-- Every cashier keeps the values they set on their own till.
-
+- Every cashier keeps the values they set on their own till. A value they left at the app's default follows your store's value from then on.
+  {/* Code: monorepo next till-settings.ts seedOwnTillSettings (a saved choice counts as the cashier's own only when it differs from the bundled default) */}
 
 ## At the till {#at-the-till}
 
-In 2.1.0 nothing on this page shows at the till. A setting you lock here isn't marked at the till, and cashiers can still change it on their own till.
+A locked setting shows at the till with your store's value, read-only, and the line **Set by your store**:
+
+- **Cart Settings**: **Automatically show receipt after checkout**, **Automatically print receipt after checkout** and **Quick Discounts**. Locked keys show as one line, such as **5% · 10% · 15%**.
+- **Settings > General**: the default customer and the currency rows.
+- **Settings > Tax**: the tax display rows.
+
+An unlocked setting looks as it always has, and the cashier changes it there.
+
+{/* Code: monorepo next pos/cart/ui-settings-form.tsx, settings/general.tsx, settings/tax.tsx (read-only with provenance), core.json:3198 settings.set_by_your_store (#4078) */}
+
+{/* SHOT: the POS, Cart Settings with Automatically show receipt after checkout and Quick Discounts locked: read-only rows with "Set by your store", Cashier (desktop) */}
 
 ## If something goes wrong {#goes-wrong}
 
-**A till doesn't use the value you set, or a cashier can still change a locked setting.** In 2.1.0 tills don't read till settings yet: see the box at the top of this page.
+**A till doesn't show the value you set.** The setting is unlocked and the cashier picked their own value on that till. Lock it to make every till use your store's value. If it is locked, the till hasn't synced since you saved: on the till, open **Store health** and press **Refresh permissions**.
 
 **A cashier can still give a discount with the keys locked.** A lock decides what the till's settings show; it doesn't stop a cashier typing their own discount. To stop a role giving discounts at all, switch off **Give a discount (cart or line)** for it in [Staff Permissions](./access.mdx): your store then drops a new discount from that role's open sales.
 
-{/* Code: Selling_Guard.php:115–116 (apply_woocommerce_pos_discounts) */}
+{/* Code: Selling_Guard.php judge_prices, :925–931 (apply_woocommerce_pos_discounts) */}
 
 ## Not in this release {#not-in-this-release}
 
