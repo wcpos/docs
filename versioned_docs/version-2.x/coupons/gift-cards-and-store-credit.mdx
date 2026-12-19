@@ -28,7 +28,7 @@ You need **WCPOS Pro 2.1.0**, one of the two plugins active on your store, and a
 
 {/* Code: monorepo:origin/next:packages/core/src/screens/main/pos/checkout/payments/stored-value/method.ts:41-42 (the tile, only with Pro's stored-value contract); tender/stored-value-entry.tsx:21-70; monorepo:origin/next:packages/core/src/contexts/translations/locales/en/core.json:2978-2983 (tile, Card or credit code, Check, "{display}: {amount} taken", "{display}: {applied} applied, {left} left") */}
 1. Build the cart and go to the checkout as usual.
-2. Choose the **Gift card or store credit** tile. It sits with your other payment methods.
+2. Choose the **Gift card or store credit** tile. It sits with your other payment methods. Take the card before any other payment: once the sale has one, the till refuses the card.
 3. Type the gift card number or the store credit code in **Card or credit code** and press **Check**. The till looks the card up with your store. This takes nothing off the card.
 4. Read the line under **Check**. It shows what the card will pay and what stays on the card, for example **Gift card ••••c0f0: $10.00 applied, $0.00 left**.
 5. Press the **Take …** button. It names the amount, the method and what the customer still owes, for example **Take $10.00 in Gift card or store credit · $5.75 left**. The card's balance goes down now.
@@ -77,6 +77,10 @@ The cart's **Add Discount** form doesn't take gift cards or store credit. Use th
 
 The till takes what's on the card, up to what the sale costs. A $10.00 card on a $15.75 sale takes $10.00, and you collect the other $5.75 another way. Before you press **Take …**, the till shows **Part payment · $5.75 left after this** under the amount. A card worth more than the sale pays the whole sale, and the rest stays on the card. The card never takes the order below zero.
 
+A sale takes one gift card or store credit. If the customer has two, use one and take the rest another way.
+
+{/* Code: pro:origin/next:includes/Stored_Value/Sales.php:874-879 (tender_taken: one live sale per order, and stored value comes before any other tender); monorepo:origin/next:packages/core/src/screens/main/pos/checkout/payments/stored-value/use-stored-value-pay.ts:209 */}
+
 Here the $10.00 card has been taken on the $15.75 sale, and the till asks for the other $5.75:
 
 <PinnedShot
@@ -121,9 +125,9 @@ After you take another payment, the till refuses both and leaves the sale as it 
 The till then shows "A payment has already been taken, so the credit can't be removed here. Refund the order instead." A partial refund puts nothing back on the card. Ask a manager to cancel the order in WP Admin, or to refund it in full once it's paid: see [Cancels and refunds](#cancels-and-refunds).
 :::
 
-Void the sale on the till that took the card: only that till can give the card back this way. If you void or delete the order on another till, or on the same till after the app was reinstalled or its data cleared, the card stays reduced. To end such a sale from another till, cancel it in WP Admin instead of voiding it.
+Void the sale on the till that took the card: only that till can give the card back this way. If you void or delete the order on another till, or on the same till after the app was reinstalled or its data cleared, the card stays reduced. Your store refuses that void if the cashier's role doesn't have **Refund**. To end such a sale from another till, cancel it in WP Admin instead of voiding it.
 
-{/* Code: pro:origin/next:includes/Stored_Value/Sales.php:3844-3860 (unconfirm, void), :4047-4051 (refused with tender_taken once a payment row exists); monorepo:origin/next:packages/core/src/screens/main/pos/checkout/payments/stored-value/return-sale.ts:57-96 (void and delete return the sales this till holds first; refused or offline, nothing is voided). Another till: known gap monorepo#4039, for 2.1.1 */}
+{/* Code: pro:origin/next:includes/Stored_Value/Sales.php:3844-3860 (unconfirm, void), :4047-4051 (refused with tender_taken once a payment row exists); monorepo:origin/next:packages/core/src/screens/main/pos/checkout/payments/stored-value/return-sale.ts:57-96 (void and delete return the sales this till holds first; refused or offline, nothing is voided). Another till: known gap monorepo#4039, for 2.1.1. Refund needed when the voided order still holds stored value: woocommerce-pos#3092 (c2f1c17cc) Sale_Action_Guard::holds_stored_value; taking the card off first (unconfirm) needs no Refund */}
 
 ## If something goes wrong {#goes-wrong}
 
@@ -134,6 +138,10 @@ When the till won't take a card, it shows one line under **Check** saying why, a
 **No gift card or store credit matches that code.** Check the number with the customer and enter it again.
 
 **This gift card has expired.**, **This card has no balance left.** or **This card can't be used for this sale.** The card exists, but your store won't let it be spent on this sale. Ask the customer for another way to pay. A manager can check the card in [WP Admin](#wp-admin).
+
+Store credit can also be limited to certain email addresses. The till then says **This card can't be used for this sale.** unless the sale's customer has one of them, so add the customer to the sale and press **Check** again.
+
+{/* Code: pro:origin/next:includes/Stored_Value/Smart_Coupons/Provider.php:142-156 (restricted, checked against the order's billing email and the customer's account email, never the cashier's); monorepo:origin/next:packages/core/src/screens/main/pos/checkout/payments/stored-value/refusal.ts */}
 
 **This store credit is set to apply before tax, which the till does not support yet. Take another payment.** The till can't take this store credit until Smart Coupons is set to apply it after tax. Take another payment, and ask a manager to change the setting.
 
@@ -161,6 +169,8 @@ When a till checks a card, it reserves the amount for that sale for up to 10 min
 **Gift cards and store credit need a connection to the store.** The till is offline. Take another payment, or wait until the till is back online and enter the card then. See [Offline Mode](../getting-started/offline.mdx#what-requires-a-connection).
 
 **A payment has already been taken, so the credit can't be removed here. Refund the order instead.** You tried to remove the card or void the sale after another payment went toward the rest. Don't refund part of the order. Ask a manager to cancel the order in WP Admin, or to refund it in full once it's paid. Either puts the card's whole amount back: see [Cancels and refunds](#cancels-and-refunds).
+
+The till shows the same message when you try to take a card on a sale that already has a payment or another card on it. Nothing comes off the card. Take the rest another way.
 
 ## On the receipt {#receipt}
 
