@@ -70,7 +70,7 @@ An administrator does this once per store. Have your Stripe Dashboard login to h
 
 <JourneyShot manifest={manifest} device="desktop" step={6} offsets={[[-36, 0], [228, 0], [228, 0], [-36, 0]]} maxWidth={720} alt="The same Stripe Terminal settings further down: POS connections with Smart readers and Bluetooth readers and Tap to Pay ticked, both Terminal location lists on Select a location, and Test Mode ticked with the note Test Mode is enforced when not using SSL">
 
-1. **POS connections** — the readers this store allows, for step 5.
+1. **POS connections** — the readers this store allows, for step 5. A new install has both ticked, as here, so every till uses smart readers.
 2. **Terminal location (testing)** — lists your test-mode locations once the **Test Secret Key** is saved.
 3. **Terminal location (live)** — lists your live locations once the **Live Secret Key** is saved.
 4. **Test Mode** — ticked here because this store has no HTTPS. Live payments need HTTPS: without it, the extension turns Test Mode back on when you save.
@@ -122,7 +122,7 @@ A restricted key can't set up the webhook for you, so the **WooCommerce POS chec
 
 - **Smart readers** only: every till pays with a smart reader.
 - **Bluetooth readers and Tap to Pay** only: the iOS and Android apps pay with a Bluetooth reader or the phone. On a browser or desktop till, the Stripe tile is folded under **… not available right now**, with the line *Only the app's readers are allowed for this payment method. Allow smart readers on its WooCommerce settings page to pay from this till.*
-- **Both**: tills use the smart readers.{/* pending: roadmap#523 — native tills offered both kinds once the app reads the second connection */} Bluetooth readers and Tap to Pay stay unused until you untick **Smart readers**.
+- **Both**: every till uses smart readers, even though the setting's own note says each till pays with the reader it picks.{/* pending: roadmap#523 — native tills offered both kinds once the app reads the second connection */} Bluetooth readers and Tap to Pay stay unused until you untick **Smart readers**.
 
 <details>
 <summary>Changing reader types or upgrading</summary>
@@ -130,6 +130,15 @@ A restricted key can't set up the webhook for you, so the **WooCommerce POS chec
 Unticking a kind changes only what tills pay with next. Every payment refunds through the connection it was taken on, smart reader or app, and Stripe's webhook keeps working. An upgrade from an older version keeps the saved connection, or smart readers if only a **Default terminal** was saved. A new install has both ticked, so the apps use smart readers until you untick **Smart readers**.
 
 </details>
+
+## Test before you go live {#testing}
+
+Tick **Test Mode** on the gateway's settings page (`WP Admin > WooCommerce > Settings > Payments > Stripe Terminal`) and save. Payments then go to Stripe's test account and no money moves. Run a test sale with the steps in [Take a payment](#processing-payments).
+
+- **Smart readers**: a simulated reader registered on your Stripe test account is listed with your real ones, so you can run a sale without hardware.
+- **Bluetooth readers** and real smart readers: pay with Stripe's physical test card, ordered from the Terminal shop in your Stripe Dashboard. The amount's last two digits decide the outcome: `.00` approves, `.05` declines, and `.02` asks for the PIN `1234`.
+
+When you're done, untick **Test Mode** and save before you take a real payment.
 
 ## Connect a reader on this till {#card-readers}
 
@@ -205,15 +214,6 @@ The **⋮** menu beside a row has **Forget**: the till stops reconnecting to tha
 
 </details>
 
-## Test before you go live {#testing}
-
-Tick **Test Mode** on the gateway's settings page (`WP Admin > WooCommerce > Settings > Payments > Stripe Terminal`) and save. Payments then go to Stripe's test account and no money moves. Run a test sale with the steps in [Take a payment](#processing-payments).
-
-- **Smart readers**: a simulated reader registered on your Stripe test account is listed with your real ones, so you can run a sale without hardware.
-- **Bluetooth readers** and real smart readers: pay with Stripe's physical test card, ordered from the Terminal shop in your Stripe Dashboard. The amount's last two digits decide the outcome: `.00` approves, `.05` declines, and `.02` asks for the PIN `1234`.
-
-When you're done, untick **Test Mode** and save before you take a real payment.
-
 ## Take a payment {#processing-payments}
 
 :::note Open the register first
@@ -262,13 +262,12 @@ A manager does this once:
 1. **Stripe turns on MOTO for your account.** It isn't on by default: ask [Stripe support](https://support.stripe.com/contact).
 2. **Tick Phone Orders (MOTO).** Go to `WP Admin > WooCommerce > Settings > Payments > Stripe Terminal`, tick **Phone Orders (MOTO)** and save.
 3. **Use an S700, S710 or WisePOS E smart reader.** An M2, WisePad 3, Tap to Pay or a simulated reader can't take a phone order.
+4. **Update for the checkbox on the tile.** It needs WCPOS and WCPOS Pro 2.1.0 or newer, and the Stripe Terminal extension newer than 2.0.4. Older stores take phone orders on the Legacy tab.{/* RELEASE-CUT: rests on stripe-terminal#263 and #265, as below */}
 
 ### Phone orders on the Stripe Terminal tile {#moto-on-the-tile}
 
 {/* Code: monorepo:origin/next:packages/core/src/screens/main/pos/checkout/tender/tender-pane.tsx:241-242,753-763 (the reader's checkboxes on the tile, merged app #4071); tender/declared-fields.ts:105-124 (only checkboxes the chosen reader lists); woocommerce-pos #2909 (merged as 8638465a) and Pro #934 (merged as 802bc55a) carry the store side */}
 {/* RELEASE-CUT: stripe-terminal#263 (86189687d) and #265 (ae6f93e4c) merged on next 16-17 Dec; latest release v2.0.4 (7 Dec) does not carry them (Paul's D6). Keep this passage if a Stripe Terminal release from next ships with 2.1.0; drop it if not */}
-
-Your store needs WCPOS and WCPOS Pro 2.1.0 or newer, and a Stripe Terminal extension newer than 2.0.4.
 
 {/* SHOT: Payments tab, Stripe Terminal tile chosen, an S700 selected, the Phone order: key the card in on the reader checkbox under the reader, unticked; then the same tile with an M2 chosen and no checkbox */}
 
@@ -277,18 +276,27 @@ Your store needs WCPOS and WCPOS Pro 2.1.0 or newer, and a Stripe Terminal exten
 3. Tick **Phone order: key the card in on the reader** and press **Send … to Stripe Terminal**.
 4. Key in the card number, expiry date and security code on the reader.
 
-Leave the box unticked when the customer is there with their card. The box is never ticked for you, and a tick counts for one payment only: it clears when you choose another reader and once the payment is sent, so the next payment or sale starts unticked.
+The box is never ticked for you, and a tick counts for one payment only: it clears when you choose another reader and once the payment is sent, so the next payment or sale starts unticked.
+
+:::warning Customer at the till?
+Leave the box unticked and let them tap or insert their card. A phone order doesn't get Stripe's in-person card pricing or fraud cover; see **Fees and liability for phone orders** below.
+:::
 
 {/* Code: monorepo:origin/next:packages/core/src/screens/main/pos/checkout/tender/tender-state.ts:103,135,143,211,223 (cleared on reader change, on send, on back) */}
 
+<details>
+<summary>If the payment is interrupted</summary>
+
 A payment started again after an interruption keeps the choice it started with. To switch between a phone order and a normal card payment, cancel that payment and start a new one.
+
+</details>
 
 <details>
 <summary>The store refused the phone order</summary>
 
 The store checks every phone order before the reader is asked, and refuses it rather than ask for a card that isn't there:
 
-- **This reader cannot take the requested payment options.** The chosen reader can't key in a card, or phone orders are off for the store. Check the three setup steps, or choose an S700, S710 or WisePOS E.
+- **This reader cannot take the requested payment options.** The chosen reader can't key in a card, or phone orders are off for the store. Check [Set up phone orders](#moto-setup), or choose an S700, S710 or WisePOS E.
 - **This payment was started with different payment options.** You changed the box on a payment that was already started. Cancel it and start again.
 - **This payment was started on a different reader.** A phone order resumes only on the reader it started on.
 
@@ -345,7 +353,7 @@ While **Phone Orders (MOTO)** is ticked, every Stripe Terminal payment on the Le
 **The card is declined.** Ask for another card or another way to pay. In test mode, check the amount's last two digits.
 
 {/* RELEASE-CUT: this entry rests on stripe-terminal#263 and #265, as above */}
-**No Phone order checkbox on the Stripe Terminal tile.** Choose an S700, S710 or WisePOS E. Still missing? Ask a manager to check that **Phone Orders (MOTO)** is ticked and the store runs WCPOS 2.1.0 or newer. See [Phone orders on the Stripe Terminal tile](#moto-on-the-tile).
+**No Phone order checkbox on the Stripe Terminal tile.** Choose an S700, S710 or WisePOS E. Still missing? Ask a manager to check that **Phone Orders (MOTO)** is ticked and the store has the versions in [Set up phone orders](#moto-setup), step 4. Until then, use the [Legacy tab](#moto-on-the-legacy-tab).
 
 **No Phone Order switch on the Legacy tab.** Check that **Phone Orders (MOTO)** is ticked, that you're connected to an S700, S710 or WisePOS E, and that it isn't a simulated reader.
 
