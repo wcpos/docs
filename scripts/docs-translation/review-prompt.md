@@ -22,7 +22,8 @@ Check each translation:
 2. **Consistency.** Same register and reader address as the existing localized page and
    the locale notes; the same terms and UI labels the existing translation uses for the
    same things; pinned glossary labels for bolded UI elements; order-status names from the
-   glossary.
+   glossary. Each label listed in the file's `page_labels` uses the name shown there,
+   unless the glossary pins another one, and is not left in English.
 3. **Naturalness.** Native documentation prose for that locale, not English word order;
    correct grammar, punctuation and capitalization for the locale.
 4. **Domain.** POS senses are right (a receipt is a till receipt, not an invoice; a store
