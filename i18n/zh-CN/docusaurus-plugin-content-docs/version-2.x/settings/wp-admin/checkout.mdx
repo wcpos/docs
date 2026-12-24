@@ -2,7 +2,7 @@
 title: 收银台
 slug: /settings/checkout
 sidebar_label: 收银台
-description: "选择收银机提供的付款方式及其顺序，设置各付款方式对应的订单状态，防止 POS 超售，并选择 POS 订单发送的邮件。"
+description: "选择收银机提供的付款方式及其顺序，设置每种方式对应的订单状态，了解扣减库存的条件，阻止 POS 售出库存不足的商品，并选择 POS 订单发送的邮件。"
 ---
 
 import LinkCards from '@site/src/components/LinkCards';
@@ -25,6 +25,7 @@ import wpAdmin from '@site/static/img/2.x/settings/wp-admin/checkout/en/wp-admin
 - [选择排在首位的付款方式](#reordering-gateways)
 - [重命名付款卡片或对现金总额取整](#gateway-pos-settings)
 - [选择结账后的订单状态](#order-status)
+- [了解销售何时扣减库存](#stock-after-sale)
 - [防止收银机超售](#prevent-overselling)（新店铺默认关闭）
 - [选择 POS 订单发送的邮件](#email-notifications)
 
@@ -183,7 +184,7 @@ import wpAdmin from '@site/static/img/2.x/settings/wp-admin/checkout/en/wp-admin
 <details>
 <summary>发送付款链接</summary>
 
-WooCommerce 允许等待付款的订单继续付款：订单不会标记为已付款，也不会扣减库存，只要订单保持等待付款状态，付款链接就有效。POS 不会发送该链接。订单需要包含客户邮箱地址，您可以从 WooCommerce 的订单页面通过邮件发送发票，或以其他方式分享链接。
+WooCommerce 会让“等待付款”订单保持可付款状态：订单不会标记为已付款，只要订单仍处于“等待付款”状态，付款链接就有效。库存处理方式请参阅[销售后扣减库存](#stock-after-sale)。POS 不会发送该链接。订单必须包含客户邮箱地址；您可以在 WooCommerce 的订单页面通过邮件发送发票，或以其他方式分享链接。
 
 </details>
 
@@ -207,6 +208,34 @@ WooCommerce 允许等待付款的订单继续付款：订单不会标记为已�
 **Email Invoice Gateway** 会自行发送发票并将订单设为 **等待付款**，因此请将其 **订单状态** 保持为其他状态。如果设为 **等待付款**，收银机将不会显示 **发票已发送** 页面，订单也不会提供 **重新发送** 或 **取消发票** 操作。请参阅[邮件发票](../../payment/gateways/email-invoice.mdx#set-up)。
 
 </details>
+
+## 销售后扣减库存 {#stock-after-sale}
+
+收银机记录的付款金额达到总额时，销售就会扣减库存。无论付款方式设置了哪种 **订单状态**，包括 **保留** 和 **等待付款**，都会如此。每个订单只扣减一次库存：之后更改状态不会再次扣减。仍处于打开状态的新销售，或只支付了部分金额的销售，都还没有扣减库存。
+
+WooCommerce 只有在以下两项均已开启时才会扣减库存：
+
+1. **针对店铺：** 在 `WP Admin > WooCommerce > 设置 > Products > Inventory` 中，勾选 **启用库存管理**。
+2. **针对商品：** 在商品的 **库存** 选项卡中，勾选 **跟踪此商品的库存数量** 并输入数量。自行管理库存的变体有独立的 **管理库存？** 复选框。
+
+<details>
+<summary>店铺结账选项卡和邮件发票</summary>
+
+在[店铺结账选项卡](../../pos/checkout/legacy-tab.mdx)中，网关报告付款成功，或订单状态变为 **处理中**、**已完成** 或 **保留** 时，库存会减少。该选项卡中的 **等待付款** 订单在付款前不会扣减库存。
+
+**Email Invoice Gateway** 是个例外：发送发票时就会扣减库存。
+
+</details>
+
+离线完成的销售会在收银机将其发送到店铺时扣减库存。
+
+以下情况会恢复库存：
+
+- 通过[退款](../../orders/refunds.mdx)退回商品。
+- 已扣减库存的销售被取消，或状态改回 **等待付款**。
+- 开启了[**删除订单时恢复库存**](./general.mdx#restore-stock-on-order-delete)（默认开启）时，在 POS 中删除订单。
+
+{/* Code: woocommerce-pos v2.0.11 includes/Payments/Contract/Ledger.php:2817, includes/Payments/Contract/Descriptor_Builder.php:126, includes/Orders.php:267; WooCommerce 11.3.1 includes/class-wc-order.php:182-186, includes/wc-stock-functions.php:104-127, 156-157 */}
 
 ## 防止超售 {#prevent-overselling}
 
