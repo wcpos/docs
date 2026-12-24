@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { parseDocsMdxUnits, applyDocsMdxTranslations } = require('./mdx-units');
 const { parseJsonUnits, applyJsonTranslations } = require('./json-units');
+const { boldLabels, translatedPageLabels } = require('./page-labels');
 const {
   decodeDocsUnitSource, unitKey, STRUCTURAL_ISSUE_CODES, tableCellCount, sourceNumbersKept,
 } = require('./recover');
@@ -47,15 +48,6 @@ function asciiUnpairedParens(source, text) {
   return chars.join('');
 }
 
-function boldLabels(text) {
-  const labels = new Set();
-  for (const match of text.matchAll(/\*\*([^*\n]+?)\*\*/g)) {
-    const label = match[1].trim();
-    if (/[A-Za-z]/.test(label)) labels.add(label);
-  }
-  return [...labels];
-}
-
 function applyResults({ rootDir, plan, results }) {
   const state = readState(rootDir);
   const previousTargets = new Set(Object.keys(state));
@@ -75,15 +67,9 @@ function applyResults({ rootDir, plan, results }) {
     const parsed = kind === 'mdx' ? parseDocsMdxUnits(source, english) : null;
     const units = kind === 'mdx' ? parsed.units : parseJsonUnits(english);
     const translations = new Map(Object.entries(reused ?? {}).map(([index, text]) => [Number(index), text]));
-    const pageTranslatedLabels = new Set();
-    if (kind === 'mdx') {
-      for (const [index, text] of translations) {
-        if (!units[index]) continue;
-        for (const label of boldLabels(decodeDocsUnitSource(parsed, units[index]))) {
-          if (!text.includes(`**${label}**`)) pageTranslatedLabels.add(label);
-        }
-      }
-    }
+    const pageTranslatedLabels = kind === 'mdx' ? translatedPageLabels([...translations]
+      .filter(([index]) => units[index])
+      .map(([index, text]) => [decodeDocsUnitSource(parsed, units[index]), text])) : null;
     const accepted = {};
     const hashes = units.map(unit => unitHash(kind === 'mdx' ? unitKey(unit, decodeDocsUnitSource(parsed, unit)) : ['json', unit.key, '', unit.source].join('\u0000')));
     const keys = attemptKeys(hashes);

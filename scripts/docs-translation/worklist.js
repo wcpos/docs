@@ -6,6 +6,7 @@ const { execFileSync } = require('child_process');
 const { parseDocsMdxUnits } = require('./mdx-units');
 const { decodeDocsUnitSource, unitKey, recoverTranslations } = require('./recover');
 const { parseJsonUnits } = require('./json-units');
+const { boldLabels, translatedPageLabels } = require('./page-labels');
 const { readState, unitHash, attemptKeys } = require('./state');
 const { findRenderIssues } = require('./render-check');
 const {
@@ -186,7 +187,9 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
         const priority = kind === 'json' ? 0 : reasons.unpaired ? 4 : reasons.changed || reasons.unaligned ? 1 : reasons.missing ? 3 : 2;
         group.priority = Math.min(group.priority, priority);
         group.count += pending.length;
-        group.targets.push({ entry, units: units.filter(unit => pending.includes(unit.index)), exists });
+        const labels = kind === 'mdx' ? translatedPageLabels(Object.entries(reused)
+          .map(([index, text]) => [units[index].source, text])) : null;
+        group.targets.push({ entry, units: units.filter(unit => pending.includes(unit.index)), exists, labels });
       } else {
         summary.targets[status] += 1;
         if (status !== 'unchanged') plan.targets.push(entry);
@@ -224,7 +227,7 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
   const packets = [];
   for (const locale of selectedLocales) {
     let packet;
-    for (const { entry, units, exists } of taken.filter(item => item.entry.locale === locale)) {
+    for (const { entry, units, exists, labels } of taken.filter(item => item.entry.locale === locale)) {
       const chars = units.reduce((sum, unit) => sum + unit.source.length, 0);
       if (!packet || packet.counts.chars + chars > packetMaxChars || packet.counts.files >= packetMaxFiles) {
         const notes = `scripts/docs-translation/locale-context/${locale}.md`;
@@ -236,7 +239,13 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
         packets.push(packet);
       }
       const packetUnits = {};
+      const pageLabels = new Map();
       for (const unit of units) {
+        if (labels?.size) {
+          for (const label of boldLabels(unit.source)) {
+            if (labels.has(label)) pageLabels.set(label, labels.get(label));
+          }
+        }
         const value = { type: unit.type, source: unit.source };
         for (const field of ['key', 'attr', 'description']) {
           if (unit[field] !== undefined) value[field] = unit[field];
@@ -245,7 +254,9 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
       }
       packet.files[entry.target] = {
         source_path: entry.source, existing_translation: exists ? entry.target : null,
-        kind: entry.kind, units: packetUnits,
+        kind: entry.kind,
+        ...(pageLabels.size ? { page_labels: Object.fromEntries(pageLabels) } : {}),
+        units: packetUnits,
       };
       packet.counts.units += units.length;
       packet.counts.files += 1;
