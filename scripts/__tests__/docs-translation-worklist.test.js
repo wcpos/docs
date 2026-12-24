@@ -245,6 +245,67 @@ describe('MDX worklist', () => {
   });
 });
 
+describe('page labels', () => {
+  const source = 'Click **Save changes**.';
+  const translation = 'Klicken Sie auf **Änderungen speichern**.';
+  const english = `${source}\n\nChoose a **Mode**.\n\nClick **Save changes** again.\n`;
+  const german = `${translation}\n\nWählen Sie einen **Modus**.\n\nKlicken Sie erneut auf **Änderungen speichern**.\n`;
+  const edited = 'Finally, click **Save changes**.';
+  const changed = english.replace('Click **Save changes** again.', edited);
+
+  it('includes only the translated labels named by pending units, in the packet alone', () => {
+    addDoc(DOC, english, german);
+    commitFixtures();
+    write(DOC, changed);
+    const { packets, plan } = schedule();
+    expect(packets[0].files[TARGET]).toEqual({
+      source_path: DOC, existing_translation: TARGET, kind: 'mdx',
+      page_labels: { 'Save changes': { source, translation } },
+      units: { u2: { type: 'paragraph', source: edited } },
+    });
+    expect(plan.targets[0]).not.toHaveProperty('page_labels');
+  });
+
+  it('uses the shorter English passage even when it comes second', () => {
+    const longer = 'Click **Save changes** to update your settings.\n\n';
+    const translated = 'Klicken Sie auf **Änderungen speichern**, um Ihre Einstellungen zu aktualisieren.\n\n';
+    addDoc(DOC, longer + english, translated + german);
+    commitFixtures();
+    write(DOC, longer + changed);
+    expect(schedule().packets[0].files[TARGET].page_labels).toEqual({ 'Save changes': { source, translation } });
+  });
+
+  it('omits page_labels when the page keeps the label in English throughout', () => {
+    addDoc(DOC, english, german.replaceAll('Änderungen speichern', 'Save changes'));
+    commitFixtures();
+    write(DOC, changed);
+    expect(schedule().packets[0].files[TARGET]).not.toHaveProperty('page_labels');
+  });
+
+  it('omits page_labels when the target page is missing', () => {
+    addDoc(DOC, english, null);
+    commitFixtures();
+    write(DOC, changed);
+    expect(schedule().packets[0].files[TARGET]).not.toHaveProperty('page_labels');
+  });
+
+  it('shows the label enforced by apply when retrying a quarantined unit', () => {
+    addDoc(DOC, english, german);
+    commitFixtures();
+    write(DOC, changed);
+    const hash = unitHash(['paragraph', '', '', edited].join('\0'));
+    writeState(rootDir, { [TARGET]: { attempts: { [hash]: 3 } } });
+    expect(schedule().plan.quarantined).toEqual([{ target: TARGET, unit: 'u2', source: edited, attempts: 3 }]);
+    const { packets, plan } = schedule({ retryQuarantined: true });
+    expect(packets[0].files[TARGET].page_labels).toEqual({ 'Save changes': { source, translation } });
+    const apply = u2 => applyResults({ rootDir, plan, results: [{ locale: 'de', files: { [TARGET]: { u2 } } }] }).report;
+    expect(apply('Klicken Sie zum Schluss auf **Save changes**.').rejected_details).toEqual([
+      { target: TARGET, unit: 'u2', reason: 'page_label_untranslated (Save changes)' },
+    ]);
+    expect(apply('Klicken Sie zum Schluss auf **Änderungen speichern**.')).toMatchObject({ applied: 1, rejected: 0 });
+  });
+});
+
 describe('unaligned units', () => {
   const LAST = 'Close the register at the end of the day.';
   const BADGE_EN = `# Manage your store\n\n${PARAGRAPH}\n\nClick the badge (<Badge type="x" />) to open it.\n\n${LAST}\n`;

@@ -23,8 +23,8 @@ pages. Your only job is to write excellent translations into the results files.
 
 Each line at the end reads `- <work packet> -> <results file>`. A packet contains
 `locale`, `locale_name`, `locale_notes`, `glossary` and
-`files["<target path>"] = { source_path, existing_translation, kind, units }`, where
-`units["u<n>"] = { type, source, key?, attr?, description? }`:
+`files["<target path>"] = { source_path, existing_translation, kind, page_labels?, units }`,
+where `units["u<n>"] = { type, source, key?, attr?, description? }`:
 
 | `type` | What `source` is | Write |
 | --- | --- | --- |
@@ -34,6 +34,12 @@ Each line at the end reads `- <work packet> -> <results file>`. A packet contain
 | `link_text`, `link_title` | a link's visible text or its tooltip | plain text |
 | `jsx_attr` (`attr` = alt, title, description, label, question, summary, placeholder, caption, scaleLabel, why; or left, right, desc, label inside a component's data) | a visible JSX prop value | plain text |
 | `json` (`key`, `description`) | a UI string of the docs site (navbar, footer, sidebar category, component label); `description` says where it appears | plain text; keep `{placeholders}` |
+
+When present, `page_labels` lists bold labels in this file's units that the page already
+shows translated. Each value gives an English passage from the page and its current
+translation. Find the label's name in that translation and use exactly that name in
+your units, unless the glossary pins another one. A unit that leaves such a label in
+English is rejected.
 
 ## Results file
 
@@ -83,10 +89,10 @@ Write exactly one JSON file per packet at the given results path:
   대신, की जगह, 将…替换为), so the code spans often belong in the opposite order from the
   English. Place each code span by its meaning, not its English position, then
   back-translate the sentence to check which value the reader is told to use.
-- A **bolded** name of a button, tab or field is a UI label: use the pinned glossary
-  value, else the label the existing translation uses. The same English word can be two
-  elements with different labels (the POS **Checkout** button vs. the WP-Admin
-  **Checkout** tab): match the element, not the word.
+- A **bolded** name of a button, tab or field is a UI label. Use the pinned glossary
+  value, else the name shown in `page_labels`, else the label the existing translation
+  uses. The same English word can be two elements with different labels (the POS
+  **Checkout** button vs. the WP-Admin **Checkout** tab): match the element, not the word.
 - In ja, ko and zh-CN, put a space after a closing `**` that follows full-width
   punctuation (。：？！）」) when text comes straight after it (`**标签。** 正文`), and a
   space before an opening `**` that follows a letter and comes before punctuation

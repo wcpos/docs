@@ -1,323 +1,316 @@
 ---
 title: Mercado Pago
 slug: /hardware/card-readers/mercado-pago
-description: "POSのチェックアウトからMercado Pago Point Smart端末でカード決済を受け付ける方法と、WP AdminでMercado Pago Terminal拡張機能を設定する方法を説明します。"
+description: "WCPOSのチェックアウトでMercado Pago Point端末を使ったカード決済を受け付け、払い戻しを行い、WP AdminでMercado Pago Terminal拡張機能を設定する方法を説明します。"
 ---
 
 import LinkCards from '@site/src/components/LinkCards';
 import LinkCard from '@site/src/components/LinkCard';
+import Accordion from '@site/src/components/Accordion';
+import AccordionItem from '@site/src/components/AccordionItem';
 import RequirementsList from '@site/src/components/RequirementsList';
 import RequirementItem from '@site/src/components/RequirementItem';
 import JourneyShot from '@site/src/components/JourneyShot';
-import manifest from '@site/static/img/2.x/payment/gateways/mercadopago-terminal-0.1/en/manifest.json';
+import manifest from '@site/static/img/2.x/payment/gateways/mercadopago-terminal/en/manifest.json';
 
 # Mercado Pago Terminal決済ゲートウェイ {#mercado-pago-terminal-gateway}
 
-レジからMercado Pago **Point Smart**端末に注文の合計金額を送信し、お客様が端末で支払います。Mercado Pagoが支払いを確認すると、販売処理が自動的に完了します。このページでは、レジでの[決済の受付](#take-payment)と、WP Adminでの[設定](#setup)を説明します。
+Mercado Pago Terminalは、レジからMercado Pago **Point**端末に販売情報を送信します。お客様が端末で支払い、Mercado Pagoが確認するとレジに決済が記録されます。
 
-:::warning ベータ版：まずテスト決済を行ってください
-この拡張機能は新しく、カード決済や払い戻しを完了した実績がまだありません。実際の運用に使う前に、少額の決済とその払い戻しを行ってください。
+このページではレジでの操作から説明します。店舗管理者向けの[Mercado Pago Terminalの設定](#setup)では、アクセストークン、webhook、端末、および設定が機能することの確認方法を説明します。
+
+:::info Pro機能
+Mercado Pago Terminalを使用するには、[WCPOS Pro](../../getting-started/pro-license.mdx) 2.0以降と、拡張機能のバージョン1.0以降が必要です。
+:::
+
+:::warning 店舗管理者向け：まずテスト決済を行ってください
+**バージョン1.0は、実機のPoint端末やMercado Pagoアカウントでまだテストされていません。** お客様のカードを使う前に、ご自身のカードで少額の決済を行い、払い戻してください。
 
 <details>
-<summary>これまでに確認した内容</summary>
+<summary>テスト済みの内容と未テストの内容</summary>
 
-本番アカウントと実機のPoint Smartで、端末一覧の表示、端末のPDVモードへの切り替え、Mercado Pago経由での端末向け決済の作成とキャンセルが動作することを確認しています。その後の端末への決済表示、カード決済の完了、支払い済み注文に対するMercado Pagoからの通知、払い戻し、Mercado Pagoのサンドボックス（**テスト**モード）はまだ確認していません。
+バージョン1.0は、Mercado Pagoのドキュメントを基に作成した代替環境でテストされています。バージョン0.1では、本番アカウントと実機のPoint Smartを使い、端末の一覧表示、1台のPDVモードへの切り替え、決済の作成とキャンセルを確認しました。どちらのバージョンでも、有料のカード決済、決済拒否、端末でのキャンセル、Mercado Pagoからの通知、払い戻し、Mercado Pagoのサンドボックスはまだ試していません。
 
 </details>
 :::
 
-{/* Version 0.1.1 is the one in the extension directory, and the version this page describes. It runs on the Legacy tab. 1.0.0 (prerelease 1.0.0-beta1, for WCPOS Pro 2.0) moves the payment panel, logs and support bundle into Pro, refuses unsigned webhooks and moves the webhook to /wp-json/wcpos/v2/payments/webhook?provider=mercadopago; its catalog cut is roadmap#546. Rewrite this page when it ships. */}
-
-## 決済を受け付ける {#take-payment}
-
-決済はPOS内に表示される店舗サイトの決済ページで行われるため、[WCPOS Pro](../../getting-started/pro-license.mdx)と、オンライン状態の店舗サイトが必要です。まず、WP Adminにアクセスできる担当者が[ゲートウェイを設定](#setup)します。
+## カード決済を受け付ける {#take-payment}
 
 :::note 先にレジを開いてください
-**レジの開閉**がオンの場合、レジを閉じたままでは支払いを記録できず、すでにカードで受け取った代金は払い戻す必要があります。[チェックアウト](../../pos/checkout/index.mdx)を参照してください。
+**レジの開閉**がオンの場合、レジが閉じている間は決済を記録できません。すでにカードで受け取った代金は払い戻す必要があります。設定については[レジ](../../settings/wp-admin/registers.mdx#one-register)を参照してください。
 :::
 
-端末はチェックアウトの**レガシー**タブから操作します。下の画像ではMercado Pagoが未設定のため、他のゲートウェイが一覧に表示され、**カード**が選択されています。設定済みの店舗では、この一覧に**Mercado Pago Terminal**が表示されます。
+1. カートで**チェックアウト**を押し、**決済**タブの**Mercado Pago Terminal**タイルをタップします。店舗によっては別の名前が付けられている場合があります。
+2. キーパッドの上を確認します。**端末を選択**と表示されている場合は、カウンターにある端末をタップします。**端末：**と名前が表示されている場合、その端末がこのレジで使用されています。別の端末を選ぶには**変更**を押します。選択した端末はレジに記憶されます。
+3. カードで残高の一部を受け取るには、金額を入力します。残額は別の決済方法で支払う必要があります。**全額**を押すと全額が入力されます。
+4. **Mercado Pago Terminalに送信 …**を押します。レジに**端末でのお客様の操作を待っています**と表示されます。
+5. お客様が端末で支払います。決済が完了し、未払い額がなくなるとレシートが開きます。残額がある場合は、別のタイルで決済を受け付けてください。
 
-<JourneyShot manifest={manifest} device="tablet" step={1} offsets={[[92, 0], [-34, 150], [-24, 0]]} alt="Mercado Pagoが未設定の店舗のチェックアウト画面にあるレガシータブ：タブ自体、POS内の店舗サイトの決済ページに表示される注文合計と他のゲートウェイの一覧、および支払いを処理ボタン">
+<details>
+<summary>レジに表示される各ステップの意味</summary>
 
-1. **レガシー**タブ — POS内で店舗サイトの決済ページを開きます。
-2. **店舗サイトの決済ページ** — 注文の合計金額と店舗のゲートウェイが表示されます。設定後は、この一覧に**Mercado Pago Terminal**が表示されます。選択すると、その下にパネルが開き、**端末**と**端末決済を開始**が表示されます。
-3. **支払いを処理** — Mercado Pagoでは不要です。支払いが確認されると、販売処理が自動的に完了します。
+決済中、レジでは**送信済み**、**端末上**、**売上確定**の順に点灯します。**売上確定**は代金が引き落とされたことを示します。Mercado Pagoは1段階で代金を引き落とすため、**承認済み**は点灯しません。
 
-</JourneyShot>
+</details>
 
-1. カートに商品を追加し、**チェックアウト**を押します。
-2. **レガシー**タブを開きます。POS内に店舗サイトの決済ページが開きます。[レガシータブ](../../pos/checkout/legacy-tab.mdx)を参照してください。
-3. **Mercado Pago Terminal**を選択します。店舗によっては別の名前に変更されている場合があります。
-4. **端末**欄で端末を確認します。デフォルトの端末があらかじめ選択されています。端末の選択がロックされている場合は変更できません。
-5. **端末決済を開始**を押します。パネルに**端末に送信中…**、続いて**端末の応答を待機中…** と表示され、注文の合計金額が全額その端末に送信されます。
-6. お客様が端末で支払います。その間、パネルには**お客様が端末で支払い中…** と表示されます。**端末で支払いを確認してください。** と表示されたら、端末に表示される操作を完了してください。
-7. Mercado Pagoが支払いを確認すると、パネルに**支払い完了 — 注文を完了しています…** と表示され、POSがレシート画面に進みます。
+端末では伝票を印刷しません。通常どおりPOSのレシートを印刷またはメール送信してください。[チェックアウト時のレシート](../../receipts/at-checkout.mdx)を参照してください。端末ではチップを受け付けられません。
 
-レガシータブの下部にある**支払いを処理**は不要です。Mercado Pagoが確認すると、販売処理が自動的に完了します。その前に押しても、注文がまだ支払われていないというメッセージが表示されるだけです。
+### 決済をキャンセルする {#cancel}
 
-端末では常に注文の全額を決済するため、他の支払い方法と併用できません。注文の支払いを一度受け付けると、レガシータブは使えなくなります。先に[その支払いをキャンセル](../../pos/checkout/cancelling-a-payment.mdx)してください。
+レジで**端末でキャンセル**を押します。決済が端末画面に表示されるまでしか操作できません。お客様に表示された後は、レジからキャンセルできません：
 
-### キャンセルする、または待つ {#payment-controls}
+1. お客様に金額がすでに表示されている場合は、**Mercado Pago端末本体でキャンセルする**か、お客様に支払わないようお伝えください。
+2. レジの表示が変わるまで待ちます。確認中は**キャンセル中 — 端末の確認を待っています**と表示されることがあります。端末でキャンセルされるまではお客様が支払えるため、まだ別の方法で決済を受け付けないでください。
+3. 端末でキャンセルされると、レジに**決済をキャンセルしました**と表示されます。誰もキャンセルしない場合、Mercado Pagoは5分後に決済を破棄し、レジに**決済に失敗しました：端末でタイムアウトしました**と表示されます。
 
-- 決済中は、**端末決済を開始**の代わりに**端末決済をキャンセル**が表示されます。キャンセルできるのは、端末が決済を受信するまでです。それ以降は、パネルに**決済はすでに端末に送信されています。端末でキャンセルするか、有効期限が切れるまでお待ちください。** と表示されます。
-- 開始から5分後に、Mercado Pago側で**決済の有効期限が切れます**。パネルは確認を続けるため、その前にお客様が支払いを完了すれば、販売処理は完了します。
-- **ページを再読み込み**すると、進行中の決済が引き継がれ、**端末決済をキャンセル**が表示されます。
-- 決済中に**レジを閉じてしまった場合**、カードに再度請求しないでください。店舗サイトは、Mercado Pagoからの通知と5分ごとの確認により、支払い済みの注文を自動的に完了する設計ですが、本番環境ではまだ確認していません。注文とMercado Pagoアカウント内の決済を開き、支払い済みかどうかを確認してください。
-
-## 販売後 {#receipts}
-
-端末ではレシートを印刷しません。通常どおりPOSのレシートを印刷するか、メールで送信してください。[チェックアウト時のレシート](../../receipts/at-checkout.mdx)を参照してください。
-
-注文には、Mercado Pagoの注文IDを取引IDとして支払いが記録されます。
-
-## 払い戻し {#refunds}
-
-WP Adminで注文を開き、**払い戻し**をクリックして金額を入力し、**Mercado Pago Terminal経由で…を払い戻す**を押します。注文の全額を指定すると全額払い戻し、それより少ない金額を指定すると一部払い戻しになります。Mercado Pagoでは、支払いから**90日**以内であれば払い戻しが可能です。
-
-カード加盟店契約会社によっては、端末での払い戻ししか認めていない場合があります。Mercado Pagoで払い戻しが拒否された場合は、Point端末で払い戻しを行い、WooCommerceの**手動で払い戻す**で記録してください。[払い戻し](../../pos/refunds.mdx)を参照してください。
+代わりに**この決済を解除**が表示された場合は、管理者がMercado Pagoを確認するまで押さないでください。その他のメッセージにある[「この決済を解除」が表示される](#other-messages)を参照してください。
 
 ## 問題が発生した場合 {#goes-wrong}
 
-パネルのステータス行に状況が表示されます。同じ文言で始まる項目を開いてください。
+### お客様が支払った可能性がある場合 {#may-have-paid}
 
-### 決済が開始されない {#wont-start}
+:::warning 決済を再度受け付けないでください
+このような場合、カードにすでに請求されている可能性があります。管理者はまずMercado Pagoアカウントを確認します。決済は**注文番号 #** と注文番号で表示されます。
+:::
 
-<details>
-<summary>先に端末を選択してください。</summary>
+**カードには請求されたが、注文が完了しなかった。** Mercado Pagoは代金を引き落としましたが、レジで注文を完了できませんでした。再度請求しないでください。アプリを再読み込みすると、レジは販売処理の完了を再試行します。注文がまだ未完了の場合は、管理者が完了させます。[カード決済済みで注文が未完了](../../pos/checkout/troubleshooting.mdx#card-charged-order-open)を参照してください。
 
-**端末**欄で端末を選択し、**端末決済を開始**をもう一度押します。
+**決済に失敗しました：端末で別の金額が確認されました。** 端末ではレジから送信した金額とは異なる金額が決済されたため、レジには記録されていませんが、カードに請求されている可能性があります。管理者にMercado Pagoで決済を探し、注文と照合してもらってください。
 
-</details>
+**決済中にレジが閉じたか、接続が切れた。** 別のレジから決済を再送信しないでください。管理者が[webhook](#webhook)を設定している場合、レジが閉じていても店舗に決済が記録されます。注文を開き、未払いのままの場合は、再度決済を受け付ける前に管理者がMercado Pagoを確認してください。
 
-<details>
-<summary>端末…はSTANDALONEモードです。</summary>
+### その他のメッセージ {#other-messages}
 
-端末はまだレジからの決済を受け付けられません。ゲートウェイの設定担当者に、[PDVへの切り替え](#terminals)と再起動を依頼してください。
+<Accordion>
+  <AccordionItem question="決済に失敗しました：カードが拒否されました">
 
-</details>
+  **再試行**を押すと端末に再送信できます。または**別の方法を選択**を押し、別のタイルで決済してください。
 
-<details>
-<summary>このMercado Pagoアカウントに端末が見つかりません。 / 端末を読み込めませんでした。</summary>
+  </AccordionItem>
+  <AccordionItem question="決済に失敗しました：コードが表示される">
 
-店舗サイトで端末の一覧を取得できません。ゲートウェイの設定担当者に、[診断情報](#settings)の確認を依頼してください。
+  Mercado Pagoは決済を拒否し、レジで翻訳できない理由を返したため、Mercado Pago独自のコードが表示されます。**再試行**または**別の方法を選択**を押してください。同じコードが繰り返し表示される場合は、注文番号と一緒に[サポート用ファイル一式](#logs-and-support-bundle)を送信してください。
 
-</details>
+  </AccordionItem>
+  <AccordionItem question="端末は前の注文の処理中です">
 
-<details>
-<summary>Mercado Pago Terminalは無効になっています。</summary>
+  端末で別の決済が処理中です。端末で完了またはキャンセルしてから、**再試行**を押してください。
 
-POSでこのゲートウェイがオフになっています。WP Adminの担当者に、[有効化](#turn-on)を依頼してください。
+  </AccordionItem>
+  <AccordionItem question="決済に失敗しました：端末でタイムアウトしました">
 
-</details>
+  5分以内に支払いが行われませんでした。端末を確認してから、**再試行**を押してください。
 
-<details>
-<summary>Mercado Pago Terminalへのリクエストに失敗しました。</summary>
+  </AccordionItem>
+  <AccordionItem question="「この決済を解除」が表示される">
 
-レジが店舗サイトまたはMercado Pagoに接続できませんでした。お客様がすでに支払った可能性がある場合は、別の決済を開始する前に注文とMercado Pagoアカウントを確認してください。それ以外の場合は、接続を確認して再試行してください。問題が続く場合は、[サポート用ファイル一式](#logs-and-support-bundle)を送信してください。
+  Mercado Pagoはキャンセルを受け付けましたが、まだ確認していません。解除はキャンセルを意味しません。管理者がMercado Pagoアカウントを確認し、注文に承認済みの決済がないことを確認してから押してください。その後、注文は別の方法で決済できます。
 
-</details>
+  </AccordionItem>
+  <AccordionItem question="Mercado Pago Terminalタイルがグレー表示または非表示になる">
 
-### 決済が進まない、または失敗する {#stalls}
+  タイルの下に理由が表示されます。すべての理由については[タイルを使用できない場合](../index.mdx#unavailable-tiles)を参照してください。
 
-再試行する前に、端末を確認してください。**カードに二重請求しないでください**。お客様がすでに支払った可能性がある場合は、先に注文とMercado Pagoアカウントを確認してください。
+  - **注文 #…で使用中** — 端末では別の注文の決済を処理中です。その決済を完了またはキャンセルするか、**変更**を押して別の端末を選んでください。
+  - **接続が必要です** — レジがオフラインです。端末決済は店舗を経由するため、別の方法で決済するか、接続が回復するまで待ってください。
+  - **Mercado Pago Terminal用の端末が設定されていません** — **PDV**モードの端末がありません。管理者に[端末をPDVに切り替えて](#terminals)もらってください。
+  - **タイルがまったく表示されない** — ゲートウェイにアクセストークンが設定されていないか、WCPOSで有効になっていません。管理者に[設定](#setup)を確認してもらってください。
 
-<details>
-<summary>引き続き端末の応答を待機しています。</summary>
+  </AccordionItem>
+</Accordion>
 
-応答がないまま1分が経過しました。端末に決済が表示されている場合は、お客様に支払いを完了していただきます。表示されていない場合は、**端末決済をキャンセル**を押してやり直してください。
+## Mercado Pago決済を払い戻す {#refunds}
 
-</details>
+全額または一部を、Mercado Pago経由でお客様のカードに払い戻します。
 
-<details>
-<summary>決済はすでに端末に送信されています。</summary>
+1. POSで注文の払い戻し画面を開きます。[払い戻し](../../pos/refunds.mdx)を参照してください。
+2. **Mercado Pago Terminalに払い戻す**を選択し、**払い戻しを処理**を押します。
+3. 店舗からMercado Pagoに払い戻しを要求し、結果を注文メモに追加します。
 
-端末でキャンセルするか、5分後に有効期限が切れるまでお待ちください。パネルは確認を続けるため、その間にお客様が支払えば販売処理は完了します。
+WP AdminでWooCommerceの**Mercado Pago Terminal経由で…を払い戻す**ボタンを使う場合も同じように払い戻せます。バージョン0.1で受け付けた販売も同じ方法で払い戻せます。
 
-</details>
+<Accordion>
+  <AccordionItem question="払い戻しが保留中のままになる">
 
-<details>
-<summary>決済に失敗しました。</summary>
+  応答時点でMercado Pagoは払い戻しを完了しておらず、店舗側で自動的に更新されない場合があります。再度払い戻す前にMercado Pagoアカウントで確認してください。払い戻しが完了していれば、お客様には返金されています。
 
-カードまたは決済が拒否されました。**端末決済を開始**を押して再試行するか、別の支払い方法を使ってください。
+  </AccordionItem>
+  <AccordionItem question="Mercado Pagoが払い戻しを拒否する">
 
-</details>
+  カード決済会社によっては、端末でのみ払い戻しを認めています。Point端末またはMercado Pagoアカウントで払い戻し、その後WooCommerceで**手動で…を払い戻す**を使って記録してください。
 
-<details>
-<summary>端末で決済の有効期限が切れました。</summary>
+  </AccordionItem>
+  <AccordionItem question="端末またはMercado Pagoで払い戻しました">
 
-5分が経過しました。**端末決済を開始**をもう一度押してください。
+  そこで行った払い戻しは店舗に通知されないため、注文には全額が支払われた状態で表示されます。二重に返金されないよう、WooCommerceで**手動で…を払い戻す**を使って記録してください。
 
-</details>
+  </AccordionItem>
+</Accordion>
 
-<details>
-<summary>端末の応答待ちがタイムアウトしました。</summary>
+## Mercado Pago Terminalを設定する {#setup}
 
-結果が得られないまま6分が経過し、レジがMercado Pagoに決済のキャンセルを要求します。再試行する前に端末を確認してください。
+管理者がWP Adminで店舗ごとに一度設定し、その後、各レジで端末を選択します。店舗はインターネット経由でMercado Pagoを通じて各端末に接続するため、ペアリングは不要で、どのレジからでも任意の端末を使用できます。
 
-</details>
-
-<details>
-<summary>Mercado Pagoから、この注文と一致しない決済が報告されました。</summary>
-
-合計金額や通貨が変更されたなどの理由で、決済がこの注文と一致しませんでした。カードに再度請求しないでください。注文メモとMercado Pagoアカウント内の決済を確認し、責任者に連絡してください。
-
-</details>
-
-<details>
-<summary>設定時のメッセージ</summary>
-
-**Mercado Pagoがアクセストークンを拒否しました（HTTP 401）。** トークンが誤っているか、有効期限が切れています。Mercado Pagoの**連携一覧** → **認証情報**から新しいトークンをコピーし、**アクセストークン**に保存してください。
-
-**アクセストークンにPointを使用する権限がありません（HTTP 403）。** トークンに対応するアプリケーションでPointを使用できません。**連携一覧**でアプリケーションを確認してください。
-
-**Mercado Pagoに接続できませんでした。** 店舗サイトが接続できませんでした。トークンを確認してから、設定ページを再読み込みしてください。
-
-**このMercado Pagoアカウントには、まだPoint端末が紐付けられていません。** このMercado Pagoアカウントで端末にログインし、PDVに切り替えて再起動してください。
-
-**デフォルトの端末が一覧ではなくテキストボックスになっています。** 端末一覧を読み込めませんでした。トークンと診断情報を確認してから、設定ページを再読み込みしてください。
-
-**本番モードが選択されていますが、アクセストークンはテスト用トークン（TEST-…）です。** この状態では決済がMercado Pagoのサンドボックスに送信されます。本番用トークンを貼り付けるか、**モード**を**テスト**に戻してください。
-
-**最後に検証したWebhook：なし。** Mercado Pagoから署名付きの通知がまだ送信されていません。Webhook URLと**Webhookシークレット**を確認してください。決済パネルが開いている間は、引き続きパネルで決済を完了できます。
-
-**Mercado Pagoが払い戻しを拒否しました。** 加盟店契約会社によっては端末での払い戻ししか認めていない場合があります。端末で払い戻しを行い、**手動で払い戻す**で記録してください。
-
-**有効化が拒否されます。** サーバーには**PHP 7.4**以降が必要です。
-
-</details>
-
-## 設定する {#setup}
-
-ここからは、店舗サイトのWP Admin担当者向けの説明です。手順1に進む前に、[必要なもの](#requirements)を確認してください。
-
-### 必要なもの {#requirements}
+### 必要条件 {#requirements}
 
 <RequirementsList>
-  <RequirementItem label="Mercado Pagoアカウント">アルゼンチン、ブラジル、メキシコ、ウルグアイ、コロンビア、チリ、ペルーのいずれかの販売者アカウントと、アプリケーションおよびそのアクセストークン</RequirementItem>
-  <RequirementItem label="端末">PDVモードのMercado Pago Point Smart 1または2</RequirementItem>
-  <RequirementItem label="接続">オンライン専用です。店舗サイトからインターネット経由で各決済を端末に送信するため、どのレジからでも任意の端末を使用でき、チェックアウト時に選択します</RequirementItem>
-  <RequirementItem label="WCPOS">WCPOS Pro</RequirementItem>
-  <RequirementItem label="サーバー">WordPress 5.2以降、WooCommerce、PHP 7.4以降</RequirementItem>
-  <RequirementItem label="通貨">Mercado Pagoアカウントと同じ通貨</RequirementItem>
+  <RequirementItem label="Mercado Pagoアカウント">Pointを利用できる販売者アカウントと、アクセストークンを含む**連携アプリ**</RequirementItem>
+  <RequirementItem label="端末">同じアカウントでログイン済みのMercado Pago Point端末（Point Smartなど）</RequirementItem>
+  <RequirementItem label="通貨">店舗の通貨はMercado Pagoアカウントの通貨と同じである必要があります。通貨換算は行われません。</RequirementItem>
+  <RequirementItem label="WCPOS">WCPOS Pro 2.0以降、および拡張機能のバージョン1.0以降</RequirementItem>
+  <RequirementItem label="サーバー">WordPress 6.0以降、WooCommerce、PHP 7.4以降。webhookを使うにはサイトがインターネットからアクセス可能である必要があります。</RequirementItem>
 </RequirementsList>
 
-### 1. 拡張機能をインストールする {#install}
+チリペソのように小数単位のない通貨の場合は、`WooCommerce > 設定 > General`で**小数点以下の桁数**を**0**に設定します。このようなアカウントでは、Mercado Pagoは小数を含む金額を拒否します。
 
-`WP Admin > POS > 設定 > 拡張機能`を開き、**Mercado Pago Terminal for WooCommerce**を探して**インストール**をクリックします。WCPOSがダウンロード、インストール、有効化をまとめて行います。[拡張機能のインストール](../../extensions/index.mdx#installing-an-extension)を参照してください。
+### 拡張機能をインストールする {#install}
 
-ディレクトリを使わない場合は、[GitHubのリリースページ](https://github.com/wcpos/mercadopago-terminal-for-woocommerce/releases)から**プラグインのzipファイル**（ソースコードのzipではありません）をダウンロードし、`プラグイン > Add Plugin`の**プラグインのアップロード**でアップロードしてから有効化します。WooCommerceが有効になっている必要があります。
+`WP Admin > POS > 設定 > 拡張機能`を開き、**Mercado Pago Terminal for WooCommerce**を探してインストールし、有効化します。バージョン1.0以降が必要です。バージョン0.1はWCPOS 2.0より前のバージョン用です。[拡張機能](../../extensions/index.mdx#installing-an-extension)を参照してください。
 
-### 2. Mercado Pagoで準備する {#mercado-pago-account}
+[GitHubのリリースページ](https://github.com/wcpos/mercadopago-terminal-for-woocommerce/releases)から**プラグインのzipファイル**（ソースコードのzipファイルではありません）を、`プラグイン > Add Plugin > プラグインのアップロード`でアップロードすることもできます。
 
-1. **連携一覧**でアプリケーションを作成し、本番用の認証情報を有効にします。Mercado Pagoでは、業種とウェブサイトの入力、利用規約への同意、reCAPTCHAの認証が求められます。
-2. Mercado Pagoで**店舗**と**POS**を作成します。拡張機能では自動作成されません。
-3. Point Smart端末を紐付けます。同じMercado Pagoアカウントで端末にログインしてください。
+WCPOS Pro 2.0がない場合、WP Adminには*Mercado Pago Terminal requires WooCommerce POS Pro 2.0 or newer.*と表示され、ゲートウェイは追加されません。
 
-### 3. ゲートウェイの設定を入力する {#gateway-settings}
+### アクセストークンを入力する {#credentials}
 
-1. `WP Admin > WooCommerce > 設定 > 支払い`に移動し、**Mercado Pago Terminal**を開きます。
-2. **モード**を選択します。**テスト**（デフォルト）ではMercado Pagoのサンドボックスの仮想端末を、**本番**では実機の端末を使用します。
-3. **連携一覧** → **認証情報**にあるアプリケーションの**アクセストークン**(`APP_USR-…`)を貼り付けます。**モード**に合ったトークンを使用してください。
-4. チリペソなど、小数単位のない通貨を使う場合は、`WooCommerce > 設定 > General`で**小数点以下の桁数**を**0**に設定します。Mercado Pagoは、これらのアカウントでは小数を含む金額を拒否します。拡張機能が整数の金額を送信するのは、この設定が0の場合のみです。
-5. 保存します。
+販売者アカウントで**Mercado Pago Developers**にログインし、**連携アプリ**を開きます。アプリがない場合は作成してから開きます。**本番用認証情報**から**アクセストークン**をコピーします。`APP_USR-`で始まるトークンが本番決済用です。**テスト用認証情報**のトークンはMercado Pagoのサンドボックスにのみ接続します。この拡張機能ではまだ試されていません。
 
-### 4. Webhookを追加する（推奨） {#webhook}
+次に`WP Admin > WooCommerce > 設定 > 支払い`を開き、**Mercado Pago Terminal**を選択します。
 
-Webhookを使うと、Mercado Pagoから店舗サイトに決済の完了を通知できます。レジを閉じても支払い済みの注文を完了するための仕組みですが、本番環境ではまだ確認していません。再度請求する前に[注文を確認](#payment-controls)してください。Webhookがなくても、決済パネルが開いている間はパネルで決済を完了できます。
+<JourneyShot manifest={manifest} device="desktop" step={1} offsets={[[80, 0], [410, 0], [850, 0], [410, 0], [410, 0], [410, 0]]} maxWidth={720} alt="WP AdminのMercado Pago Terminal設定：Enableは未チェック、TitleはMercado Pago Terminal、Descriptionは既定値、ModeはTest、Access tokenとWebhook secretの各フィールドは空です">
 
-1. Mercado Pagoで、**連携一覧** → 対象のアプリケーション → **Webhook**を開きます。
-2. ゲートウェイ設定の**Webhookシークレット**の下に表示されるWebhook URLを追加します。末尾は`admin-ajax.php?action=mptfwc_webhook`です。
-3. **注文（Mercado Pago）** イベントを選択して保存します。
-4. **署名用シークレット**を**Webhookシークレット**にコピーして保存します。シークレットを保存すると、店舗サイトはそのシークレットで署名されていない通知を拒否します。シークレットがなくてもMercado Pagoの通知に応じて処理は行われますが、送信元がMercado Pagoであることを検証できず、**最後に検証したWebhook**は**なし**のままになります。
+1. **有効化** — チェックを外したままにします。オンラインストアでゲートウェイを提供する設定です。POSには[独自の切り替え](#enable)があります。
+2. **タイトル** — レジに表示されるタイル名です。
+3. **説明** — 店舗の決済ページでタイトルの下に表示されます。
+4. **モード** — ここでは既定値の**テスト**が選択されています。**本番**に変更します。その下の説明は古くなっています。決済が本番かどうかを決めるのは**モード**ではなくアクセストークンです。
+5. **アクセストークン** — 本番用トークンを貼り付けます。保存後、このフィールドは空欄のままです。保存済みのトークンを維持するには空欄にしておきます。
+6. **Webhookシークレット** — ここでは入力しません。[webhookを追加](#webhook)するときに入力します。
 
-### 5. 端末を設定する {#terminals}
+</JourneyShot>
 
-1. 設定ページを再読み込みします。**デフォルトの端末**の一覧と**端末**の表に、アカウントの端末が表示されます。
-2. 端末は**STANDALONE**モードで出荷されます。各端末で**PDVに切り替え**をクリックし、**端末を再起動**してください。Mercado Pagoでは再起動が必要です。
-3. **デフォルトの端末**を選択します。
-4. 任意で、**有効な端末**をレジ係が選択できる端末だけに制限します。空欄にするとすべて許可されます。デフォルトの端末は常に許可されます。
-5. 任意で、**端末の選択をロック**にチェックを入れると、レジ係は常にデフォルトの端末を使用します。
-6. 保存します。
+**変更を保存**をクリックします。
 
-### 6. POSで有効にする {#turn-on}
+### webhookを追加する {#webhook}
 
-`WP Admin > POS > 設定 > 支払い`に移動し、**Mercado Pago Terminal**を探して**有効**をオンにします。[ゲートウェイの有効化](../../settings/wp-admin/checkout.mdx#enabling-a-gateway)を参照してください。
+webhookを使うと、決済終了時にMercado Pagoから店舗へ通知できます。レジと店舗がMercado Pagoに状態を問い合わせるため、webhookがなくても決済は機能しますが、レジを閉じた後でも支払い済みの注文が完了するよう設定してください。
 
-オンラインでも利用したい場合を除き、WooCommerce設定の**有効化/無効化**はオフのままにします。このチェックボックスの状態にかかわらず、ここで有効にすればPOSでゲートウェイを使用できます。
+1. **Webhookシークレット**の下にある説明からwebhook URLをコピーします。末尾は`wp-json/wcpos/v2/payments/webhook?provider=mercadopago`です。
+2. Mercado Pago Developersで **連携アプリ** を開き、アプリを選択してから **Webhooks** を開きます。URLを追加し、**注文（Mercado Pago）** イベントを選択してください。
+3. Mercado Pagoに表示された**シークレット署名**をコピーして**Webhookシークレット**に貼り付け、**変更を保存**をクリックします。
+
+店舗はこのシークレットで署名されていない通知を拒否するため、シークレットを設定していないwebhookは機能しません。
+
+### 端末をPDVに切り替える {#terminals}
+
+Point端末は、レジから決済を受け付けられない**STANDALONE**モードで出荷されます。チェックアウトで選択できるのは**PDV**モードの端末だけです。
+
+1. まだログインしていない場合は、各端末で同じMercado Pagoアカウントにログインします。
+2. Mercado Pago Terminal設定ページを再読み込みします。**Mercado Pago診断情報**の下に、各端末の**ID**、**端末**名、**モード**を示す表が表示されます。
+3. **STANDALONE**モードの各端末で**PDVに切り替え**をクリックし、その後**端末を再起動**します。Mercado Pagoでは再起動が必要です。
+
+表には最大50台の端末が表示されます。
+
+### WCPOSで有効にする {#enable}
+
+`WP Admin > POS > 設定 > 支払い`を開き、**ゲートウェイ**表で**Mercado Pago Terminal**を探して、**有効**に切り替えます。この画面は変更時に自動保存されるため、保存ボタンはありません。
+
+<JourneyShot manifest={manifest} device="desktop" step={2} offsets={[[172, 0], [-26, 0]]} maxWidth={720} alt="WP AdminのPOS設定、チェックアウト画面：ゲートウェイ表には代金引換、Mercado Pago Terminal、Mollie Terminalの3行があり、すべてオフです">
+
+1. **Mercado Pago Terminal** — **ゲートウェイ**表にある拡張機能の行です。
+2. **有効** — ゲートウェイIDの横にあるスイッチです。オンにすると、レジの再読み込み後に**Mercado Pago Terminal**タイルが表示されます。
+
+</JourneyShot>
+
+WooCommerce設定ページの**有効化**はオフのままにします。ここで**有効**にすると、そのチェックボックスの状態にかかわらずPOSでゲートウェイを使えます。[チェックアウト設定](../../settings/wp-admin/checkout.mdx#enabling-a-gateway)を参照してください。
+
+### 各レジで使う端末を選択する {#till-terminal}
+
+各レジで**設定 > カードリーダー**を開きます。端末はMercado Pagoが付けた名前で**スマートリーダー**の下に表示されます。**オフライン**と表示された端末は、まだ切り替えられていません。[端末をPDVに切り替える](#terminals)を参照してください。カウンターにある端末で**このリーダーを使用**を押すと、その行に**選択済み**と表示されます。レジ係はチェックアウト時に**変更**を押すこともできます。
+
+PDVモードの端末が1台だけの場合、選択する必要はありません。すべてのレジでその端末がすでに**選択済み**です。[スマートリーダーを選択する](../../hardware/card-readers/index.mdx#smart-readers)を参照してください。
+
+### 設定を確認する {#check}
+
+1. Mercado Pago Terminal設定ページの**Mercado Pago診断情報**の下には、次のメッセージが1つ表示されます：
+
+   > 認証情報が承認されました。PDVへの切り替え後、端末を再起動してください。
+
+   これはMercado Pagoがアクセストークンを承認したことを意味します。*Mercado Pago access token is missing.*と表示される場合、トークンは保存されていません。それ以外の表示は、トークンに対するMercado Pagoの応答です。
+2. 使用する各端末では、**モード**の下に**PDV**と表示されます。
+3. レジでPOSを再読み込みし、**チェックアウト**を押します。支払い方法のタイルに**Mercado Pago Terminal**が表示され、キーパッドの上に端末が表示されます。
+4. ご自身のカードで少額の決済を行い、払い戻します。
+
+### バージョン0.1からアップグレードする {#upgrade}
+
+- まずWCPOS、WCPOS Pro、アプリを2.0に更新し、その後で拡張機能を更新します。
+- 新しいwebhookとシークレットを**追加**します。[webhookを追加する](#webhook)を参照してください。バージョン0.1のwebhookアドレスは使えなくなり、署名のない通知は拒否されます。
+- アップグレード中の決済は引き継がれます。二重請求は発生しません。
+- 次のバージョン0.1の設定はなくなりました：**既定の端末**、**有効な端末**、**端末選択をロック**、**チェックアウトのデバッグログ**、**ログレベル**。各レジで**設定 > カードリーダー**から端末を選択します。
+- **モード**で環境を選択することはできなくなりました。保存済みのアクセストークンが使用したいものか確認してください。
+- 支払いは **支払い** タブで処理されるようになりました。**オンラインストアの購入手続き**タブも引き続き使えますが、残額全体の支払いに限られます。
+- バージョン0.1で受け付けた販売も通常どおり払い戻せます。[Mercado Pago決済を払い戻す](#refunds)を参照してください。
 
 ## 設定リファレンス {#settings}
 
-`WP Admin > WooCommerce > 設定 > 支払い > Mercado Pago Terminal`にあります。必要な設定は上の手順で説明しています。すべての設定とデフォルト値を確認するには、一覧を開いてください。
-
-<details>
-<summary>全11項目の設定と診断情報</summary>
+`WP Admin > WooCommerce > 設定 > 支払い > Mercado Pago Terminal`では：
 
 | 設定 | 機能 |
 |---|---|
-| **有効化/無効化** | オンラインストアでもゲートウェイを利用できるようにします。デフォルトはオフです。POSには、`POS > 設定 > 支払い`に専用のスイッチがあります |
-| **タイトル** | レジ係が決済ページで選択する名前です。デフォルトは`Mercado Pago Terminal`です |
-| **説明** | タイトルの下に表示される文です。デフォルトは`Pay in person on a Mercado Pago Point terminal.`です |
-| **モード** | **テスト**（デフォルト）ではサンドボックスの仮想端末を、**本番**では実機の端末を使用します |
-| **アクセストークン** | 連携一覧 → 認証情報にあるアプリケーションのトークンです。保存後は末尾の4文字だけが表示され、全文は再表示されません。変更しない場合は空欄のままにします |
-| **Webhookシークレット** | Mercado PagoのWebhook設定にある署名用シークレットです。トークンと同じ方法で保存・表示されます |
-| **デフォルトの端末** | 最初に選択される端末です。アカウントから取得した一覧が表示されます。一覧を読み込めない場合はテキストボックスになります |
-| **有効な端末** | レジ係が選択できる端末です。空欄ではすべて許可され、デフォルトの端末は常に許可されます。一覧を読み込めない場合は非表示になります |
-| **端末の選択をロック** | レジ係が端末を変更できなくなり、常にデフォルトの端末を使用します。デフォルトの端末の設定が必要です |
-| **チェックアウトのデバッグログ** | 決済パネルに**ログを表示**、**コピー**、**クリア**を表示します。デフォルトはオフです。サポート用にログを収集するときにオンにしてください。この設定にかかわらず決済はログに記録されます |
-| **ログレベル** | **オフ**、**エラーのみ**、**デバッグ**（デフォルト）から選択します |
-
-設定の下にある**Mercado Pago Terminalの診断情報**には、端末数とPDVモードの端末数を含むAPIの確認結果、最後に検証したWebhook、使用中の環境、トークンとシークレットの設定状況、デフォルトの端末、Webhook URL、ログへのリンクが表示されます。**端末**の表には各端末のID、ラベル、動作モードが表示され、必要に応じて**PDVに切り替え**が表示されます。
-
-</details>
+| **有効化** | オンラインストアのチェックアウトでゲートウェイを提供します。オフのままにしてください。POSには`POS > 設定 > 支払い`に独自の切り替えがあります。 |
+| **タイトル** | レジに表示されるタイル名です。既定値は`Mercado Pago Terminal`です。 |
+| **説明** | 既定値は`Pay in person on a Mercado Pago Point terminal.`です。 |
+| **モード** | **テスト**（既定値）または**本番**です。本番用トークンに合わせて**本番**に設定します。これは表示用のラベルにすぎません。フィールドの説明にかかわらず、決済が本番かどうかはアクセストークンで決まります。 |
+| **アクセストークン** | Mercado Pago Developers → **連携アプリ** → 対象アプリ → **本番用認証情報**。保存後は末尾の文字だけが表示されます。維持するには空欄にします。置き換える前に処理中の決済を完了してください。 |
+| **Webhookシークレット** | Mercado Pagoのアプリのwebhookにあるシークレット署名です。説明に店舗のwebhook URLが表示されます。トークンと同様に保存・表示されます。 |
 
 ## ログとサポート用ファイル一式 {#logs-and-support-bundle}
 
-ログは`WP Admin > WooCommerce > Status > ログ`で、ソース`mercadopago-terminal`の下にあります。**ログレベル**の初期値は**デバッグ**で、Mercado Pagoへのすべてのリクエストと応答、すべてのWebhook、決済状態のすべての変更を記録します。トークン、署名、カード番号は除外されます。
+設定ページの下部に、サポート用ファイル一式、診断メッセージ、ログへのリンクがあります。
 
-決済に失敗した場合は、ゲートウェイの設定ページで**サポート用ファイル一式をダウンロード**をクリックし、`.txt`ファイルと**注文番号**をサポートに送信してください。このファイルには、決済の実行に使える情報は含まれていません。
+<JourneyShot manifest={manifest} device="desktop" step={3} offsets={[[260, 0], [80, 0], [-20, 0]]} maxWidth={720} alt="未設定の店舗におけるWP AdminのMercado Pago Terminal設定ページ下部：サポート用ファイル一式と「サポート用ファイル一式をダウンロード」ボタン、Mercado Pago診断情報と「Mercado Pago access token is missing」のメッセージ、「ログを表示」">
 
-<details>
-<summary>サポート用ファイル一式に含まれるもの</summary>
+1. **診断メッセージ** — この未設定の店舗では*Mercado Pago access token is missing.*と表示されます。設定済みの場合は*Credentials accepted.*と表示され、その下に端末が一覧表示されます。
+2. **ログを表示** — `WooCommerce > Status > ログ`を開きます。ソースは`mercadopago-terminal`です。
+3. **サポート用ファイル一式をダウンロード** — WCPOSサポートに送るファイルです。
 
-- 店舗サイトの構成：拡張機能、WordPress、WooCommerce、PHP、WCPOSのバージョンと、HPOSの有効・無効。
-- アクセストークンとWebhookシークレットを伏せたゲートウェイ設定。
-- 端末とその動作モード。
-- 端末を使用した直近10件の注文の決済試行。
-- `mercadopago-terminal`ログの末尾500行。
+</JourneyShot>
 
-</details>
+ログには、Mercado Pagoへの各リクエストと応答が記録されます。トークンとカード番号は削除されます。
+
+決済で問題が起きた場合は、**サポート用ファイル一式をダウンロード**をクリックし、ファイルを**注文番号**と一緒にWCPOSサポートへ送信してください。このボタンはWCPOS Proで追加されます。ファイルにはサイト上のすべてのPOS決済プロバイダーの情報が含まれ、シークレットとカード番号は削除されます。また、店舗が最後に署名付きwebhookを受信した日時も記録されます。
 
 ## 対応していない機能 {#scope-and-limitations}
 
-- 分割での支払い：端末では常に注文の全額を決済します。
-- チップ。
-- Mercado Pagoアカウントとは異なる通貨で価格を設定した店舗：注文を完了できません。
-- 端末でのレシート印刷。
-- オンラインストアのブロック形式のチェックアウト。
+- チップ、または今すぐ承認して後で売上を確定する処理。
+- 端末で伝票を印刷すること。
+- **STANDALONE**モードの端末で決済を受け付けること。
+- 端末またはMercado Pagoで行った払い戻しを記録すること。
+- 通貨を換算すること。店舗とMercado Pagoアカウントでは同じ通貨を使う必要があります。
+- 1アカウントあたり50台を超える端末。
+- WP Adminから店舗全体の既定の端末を設定したり、各レジで使用できる端末を制限したりすること。端末は各レジで選択します。
 - HPOS（WooCommerceの注文テーブル）：拡張機能はまだ対応を宣言していません。
 
 <details>
 <summary>開発者向けの動作説明</summary>
 
-このゲートウェイは、Mercado PagoのPoint向け **注文API**（`POST /v1/orders` に `type: point` を指定）を使用します。決済を開始すると、注文に冪等性キーと外部参照を保存し、選択した端末で注文の合計金額に相当するMercado Pagoの注文を作成します。有効期限は5分です（フィルター `mptfwc_order_expiration_time`）。タイムアウト後に再試行する場合は同じキーを再利用するため、二重に請求されることはありません。
+このゲートウェイは、WCPOS Proの決済プロバイダーを通じて、Point向けのMercado Pago **Orders API**（`POST /v1/orders`、`type: point`）を使用します。決済ごとに、レジ上の金額でMercado Pagoの注文を作成します。注文には端末ID、`print_on_terminal: no_ticket`、決済の外部参照、冪等性キーが含まれるため、再試行しても二重請求されません。注文は5分後に有効期限が切れます（フィルター `mptfwc_order_expiration_time`）。
 
-パネルは2秒ごとにステータスを問い合わせ（フィルター `mptfwc_poll_interval_ms`）、6分後に確認を打ち切ります。Webhook（`x-signature`、HMAC-SHA256）と5分ごとの定期チェックでも、注文を完了できます。Webhookの本文は信頼せず、必ずMercado Pagoから注文を再取得します。
+レジは2秒ごとにステータスを確認します。Webhookの `wp-json/wcpos/v2/payments/webhook?provider=mercadopago` には、有効な `x-signature`（Webhookシークレットを使ったHMAC-SHA256）が必要です。リクエスト本文は信頼せず、店舗はMercado Pagoから注文を再取得します。WooCommerce POSは、補完策として、応答のない支払いを10分ごとに確認します。
 
-注文を完了するのは、Mercado Pagoの注文が対象の注文を指定し、この店舗サイトによって対象の注文用に作成され、`point`注文であり、合計金額と通貨が一致し、その決済試行の端末を使用している場合のみです。完了処理は注文単位のロックのもとで一度だけ実行されます。取引IDにはMercado Pagoの注文IDを使用します。
+端末情報は `/terminals/v1/list` から取得され、PDVモードの端末のみオンラインとして扱われます。バージョン0.1のフィルター `mptfwc_order_payload` と `mptfwc_poll_interval_ms` は廃止されました。
 
 </details>
 
 ## 関連ドキュメント {#related-documentation}
 
-- [レガシータブ](../../pos/checkout/legacy-tab.mdx)
-- [チェックアウト](../../pos/checkout/index.mdx)
+- [カードリーダー](../../hardware/card-readers/index.mdx)
+- [オンラインストアの購入手続き](../../pos/checkout/legacy-tab.mdx)
+- [払い戻し](../../pos/refunds.mdx)
 - [レジ設定](../../settings/wp-admin/checkout.mdx)
-- [拡張機能](../../extensions/index.mdx)
 - [GitHubで問題を報告](https://github.com/wcpos/mercadopago-terminal-for-woocommerce/issues)してください。アカウント、認証情報、端末についてはMercado Pagoにお問い合わせください。
 
 <LinkCards>
-  <LinkCard to="/sell/take-payment/legacy-tab" title="レガシータブ" description="店舗サイトの決済ページで支払いを受け付けるゲートウェイ" />
+  <LinkCard to="/hardware/card-readers" title="カードリーダー" description="各レジで支払いに使う端末を選択します" />
   <LinkCard to="/settings/checkout" title="レジ設定" description="POSでゲートウェイを有効にする" />
   <LinkCard to="/settings/checkout/payment-gateways" title="すべてのゲートウェイ" description="WCPOSに対応するその他のカード決済端末" />
 </LinkCards>
