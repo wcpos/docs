@@ -1,0 +1,283 @@
+---
+title: Campos de pago de la pasarela
+slug: /developers/gateway-checkout-fields
+sidebar_label: Campos de pago de la pasarela
+sidebar_position: 10
+description: "Para desarrolladores de pasarelas de pago: dos filtros permiten al POS mostrar los campos de pago de su pasarela en el panel de cobro con sus propios controles y después ejecutar process_payment() de la pasarela con los datos introducidos por el cajero."
+---
+
+import RequirementsList from '@site/src/components/RequirementsList';
+import RequirementItem from '@site/src/components/RequirementItem';
+import LinkCards from '@site/src/components/LinkCards';
+import LinkCard from '@site/src/components/LinkCard';
+
+Esta página está dirigida a desarrolladores de pasarelas de pago de WooCommerce. Dos filtros indican al POS qué campos necesita su pasarela. El POS muestra esos campos con sus propios controles en el [panel de cobro](../pos/checkout/payment-methods.mdx), asigna a su pasarela un recuadro propio y ejecuta `validate_fields()` y `process_payment()` de la pasarela con los datos que haya introducido el cajero. No es necesario modificar su código de pago.
+
+¿Está creando una pasarela de pago desde cero? Parta de la [Plantilla de pasarela de pago](./gateway-template.mdx). La pasarela que utiliza estos filtros actualmente es [Factura por correo electrónico](../payment/gateways/email-invoice.mdx).
+
+:::info Función Pro
+Sin [WCPOS Pro](../getting-started/pro-license.mdx), la caja solo ofrece Efectivo y Tarjeta, por lo que su pasarela necesita Pro.
+:::
+
+Pasos que debe seguir, en orden:
+
+1. Active la integración de su pasarela: devuelva `gateway` desde el filtro [`wcpos_payment_method_capture_mode`](#capture-mode).
+2. Declare sus campos con el filtro [`wcpos_payment_method_fields`](#declare-the-fields): elija entre los cuatro [componentes](#components) y establezca el texto del [botón](#the-verb).
+3. Conserve `validate_fields()` y `process_payment()`. El POS los ejecuta con los datos que haya introducido el cajero. Consulte [Validación](#validation), [Qué hace el POS con el resultado](#outcome) y [¿Devolver `failure` o lanzar una excepción?](#failure-or-throw)
+4. Active la pasarela para el POS en **WP Admin > POS > Ajustes > Caja**. Consulte [Ofrecer un método de pago en la caja](../settings/wp-admin/checkout.mdx#enabling-a-gateway).
+5. Pruébela en la caja. [Cómo aparecen sus campos al pagar](#what-the-cashier-sees) explica qué debería ver.
+
+¿No aparece el recuadro en la caja? Consulte [Si algo sale mal](#troubleshooting).
+
+## Cómo aparecen sus campos al pagar {#what-the-cashier-sees}
+
+Sin estos filtros, una pasarela de pago de terceros solo aparece en la [pestaña Finalizar compra online](../pos/checkout/legacy-tab.mdx), donde se muestra su propia página de pago de WooCommerce dentro del POS. Con estos filtros, la pasarela tiene su propia ficha en la pestaña **Pagos**, junto a **Efectivo** y **Tarjeta**:
+
+1. El cajero pulsa **Pagar** y toca el recuadro de su pasarela.
+2. Sus campos aparecen encima del teclado numérico, en el orden en que los haya declarado y ya rellenados si ha indicado una fuente de datos.
+3. El botón muestra su texto y el saldo, por ejemplo **Enviar factura · $45.00**. Una pasarela con campos declarados siempre cobra el saldo completo, por lo que el teclado numérico queda bloqueado.
+4. Hasta que todos los campos obligatorios tengan un valor, la línea situada debajo del importe muestra **Introduzca** y la etiqueta del campo, también en el caso de las listas, y el botón permanece deshabilitado. Una lista vacía muestra **Elija** y su etiqueta dentro de la lista.
+5. El cajero pulsa el botón. El POS envía los valores a su pasarela, que se ejecuta igual que en el proceso de pago de su web.
+
+Lo que sucede después depende de lo que su pasarela haya hecho con el pedido: ha quedado **pagado**, ha alcanzado el estado que la tienda estableció para su pasarela o se ha **enviado** al cliente para que pague más tarde. Consulte [Qué hace el POS con el resultado](#outcome).
+
+## Los dos filtros {#the-two-filters}
+
+Ambos filtros reciben el objeto de la pasarela como segundo argumento. Para cualquier pasarela que no sea la suya, devuelva el primer argumento tal como lo recibió.
+
+### Activar la integración: establecer el modo de captura en `gateway` {#capture-mode}
+
+```php
+add_filter( 'wcpos_payment_method_capture_mode', 'my_gateway_pos_mode', 10, 2 );
+
+function my_gateway_pos_mode( $mode, $gateway ) {
+	return 'my_gateway' === $gateway->id ? 'gateway' : $mode;
+}
+```
+
+### Declarar los campos {#declare-the-fields}
+
+Devuelva una matriz con `schema` (siempre `1`), un `verb` para [el botón](#the-verb) y sus `components` en el orden en que deba verlos el cajero. Aquí se crea primero cada componente y después se incluyen en orden.
+
+```php
+add_filter( 'wcpos_payment_method_fields', 'my_gateway_pos_fields', 10, 2 );
+
+function my_gateway_pos_fields( $fields, $gateway ) {
+	if ( 'my_gateway' !== $gateway->id ) {
+		return $fields;
+	}
+
+	$note = array(
+		'component' => 'note',
+		'text'      => __( 'The customer gets an email with a link to pay.', 'my-gateway' ),
+	);
+
+	$email = array(
+		'component' => 'field',
+		'id'        => 'my_gateway_email',
+		'input'     => 'email',
+		'label'     => __( 'Email address', 'my-gateway' ),
+		'required'  => true,
+		'default'   => '',
+		'prefill'   => 'order.billing.email',
+	);
+
+	$save_email = array(
+		'component' => 'checkbox',
+		'id'        => 'my_gateway_save_email',
+		'label'     => __( 'Save email to billing address', 'my-gateway' ),
+		'default'   => false,
+	);
+
+	return array(
+		'schema'     => 1,
+		'verb'       => array(
+			'kind'  => 'send',
+			'label' => __( 'Send invoice', 'my-gateway' ),
+		),
+		'components' => array( $note, $email, $save_email ),
+	);
+}
+```
+
+El POS envía cada valor con el `id` de su componente, del mismo modo que un navegador envía su formulario de pago. Sus funciones `validate_fields()` y `process_payment()` leen `$_POST` como hasta ahora. Una casilla marcada llega como `'1'`. Una casilla sin marcar no se envía.
+
+## Componentes {#components}
+
+El POS muestra un componente por línea, en el orden en que los declare. No hay columnas, grupos ni campos que se muestren u oculten según el valor de otro campo.
+
+### `field` {#component-field}
+
+- **Claves:** `id`, `label`, `input` (`text`, `email`, `tel` o `number`), `required`, `default`, `prefill`
+- **El cajero ve:** un cuadro de texto con el teclado correspondiente
+- **Su pasarela recibe:** el texto introducido
+
+### `checkbox` {#component-checkbox}
+
+- **Claves:** `id`, `label`, `default` (`true` o `false`)
+- **El cajero ve:** una casilla de verificación con su etiqueta
+- **Su pasarela recibe:** `'1'` si está marcada; nada si no lo está
+
+### `select` {#component-select}
+
+- **Claves:** `id`, `label`, `required`, `default`, `options`: una lista de pares de `value` y `label`
+- **El cajero ve:** una lista de opciones para elegir
+- **Su pasarela recibe:** el `value` de la opción seleccionada
+
+### `note` {#component-note}
+
+- **Claves:** `text`
+- **El cajero ve:** una línea de texto atenuado
+- **Su pasarela recibe:** nada
+
+<details>
+<summary>Reglas que la tienda aplica a su bloque</summary>
+
+- **`id`** es la clave de `$_POST` de su pasarela. Utilice las mismas claves que en su formulario `payment_fields()` para que ambas vías lean los mismos valores.
+- **Texto** — `label`, `text` y las etiquetas de las opciones contienen el texto que usted elija, traducido como el título de su pasarela. La tienda lo convierte en texto sin formato, de modo que las etiquetas HTML no se muestran.
+- **`prefill`** indica de dónde obtiene un `field` su valor inicial: `order.billing.email` u `order.billing.phone`, de la dirección de facturación del pedido. Cuando ese valor está vacío, el campo se inicia con su `default`.
+- **`required`** se aplica a `field` y `select`. Una casilla de verificación nunca es obligatoria.
+- **`input`** se convierte en `text` si no es uno de los cuatro valores admitidos.
+- **El valor predeterminado de un `select`** se descarta si no coincide con una de sus opciones, por lo que la lista se inicia vacía.
+- **Omitido y registrado** — la tienda omite un componente y escribe una línea en su registro, en *WooCommerce > Estado > Registros*, con el origen `woocommerce-pos`, cuando:
+  - su nombre de `component` no es uno de los cuatro
+  - un `field`, `checkbox` o `select` tiene un `id` vacío o que ya se ha utilizado
+  - un `select` no tiene opciones o contiene una opción cuyo `value` o `label` no es texto
+  - una `note` tiene el texto vacío. Si su nota muestra la descripción de la pasarela, omita la nota cuando la descripción esté vacía.
+- **`schema`** es `1`. La tienda siempre envía el esquema 1 al POS, independientemente de lo que devuelva.
+
+</details>
+
+## El botón {#the-verb}
+
+`verb.label` es el texto que usted elige para el botón. El botón muestra esa etiqueta, un punto y el importe, como en **Enviar factura · $45.00**. Si omite la etiqueta, el POS utiliza el título de su pasarela.
+
+`verb.kind` puede ser `take` o `send`. Si lo omite, será `take`. Establézcalo según lo que haga habitualmente su pasarela. Actualmente no cambia el botón y nunca determina el resultado: este depende de lo que `process_payment()` haga con el pedido.
+
+## Validación {#validation}
+
+Antes de enviar los datos, el POS solo comprueba que cada `field` y `select` obligatorio tenga un valor. Realice las demás comprobaciones en `validate_fields()` y añada un aviso de error cuando un valor sea incorrecto. Para mostrar el mensaje debajo de un campo concreto, pase el `id` de ese campo junto con el aviso:
+
+<details>
+<summary>Ejemplo: validate_fields() con un aviso asociado a un campo</summary>
+
+```php
+public function validate_fields() {
+	$field = array( 'id' => 'my_gateway_email' );
+	if ( ! is_email( wp_unslash( $_POST['my_gateway_email'] ?? '' ) ) ) {
+		wc_add_notice( __( 'Please enter a valid email address.', 'my-gateway' ), 'error', $field );
+		return false;
+	}
+	return true;
+}
+```
+
+</details>
+
+Un aviso sin `id`, o que indique un `id` que no haya declarado, se muestra debajo de todos los campos. Devolver `false` sin aviso muestra *El método de pago ha rechazado los datos introducidos.* En todos los casos, no se ha cobrado nada ni se muestra ningún código de error: el cajero corrige los datos y vuelve a pulsar el botón.
+
+## Qué hace el POS con el resultado {#outcome}
+
+El POS consulta lo que ha ocurrido en el pedido cuando `process_payment()` termina:
+
+- **Pagado** — su pasarela ha llamado a `payment_complete()` o ha establecido un estado que WooCommerce considera pagado. El POS registra un pago por el total del pedido y la venta se completa con su recibo, como con cualquier otro método.
+- **Finalizado con el estado de su pasarela** — su pasarela ha devuelto `success` y ha dejado el pedido sin pagar, en el **Estado del pedido** que la tienda eligió para su pasarela en los ajustes de caja del POS. La venta finaliza en la caja, con una nota en el pedido. Consulte [Cómo trata la caja el estado](../settings/wp-admin/checkout.mdx#order-status-at-the-till).
+- **Enviado** — su pasarela ha devuelto `success` y ha dejado el pedido sin pagar en cualquier otro estado, por ejemplo **Pendiente de pago**, con una factura enviada por correo electrónico. La pantalla de pago pasa a ser la de **Factura enviada**, con **a** y la dirección introducida por el cajero, y el importe **pendiente**. La venta sale de la caja y el pedido queda a la espera del cliente en la pantalla [Pedidos](../orders/index.mdx), donde el cajero puede **Volver a enviar** o **Cancelar factura**. Consulte [Después del envío](../payment/gateways/email-invoice.mdx#invoice-sent).
+- **Rechazado** — `process_payment()` ha devuelto `failure` o ha intentado dirigir al cajero a otro sitio. El POS registra [PAYMENT212](../error-codes/PAYMENT212.mdx) y muestra una notificación emergente: su aviso de error si se ha producido un fallo, o una línea con el nombre del sitio si ha habido una redirección. El POS no registra ningún pago y el pedido vuelve al método de pago que tenía antes.
+- **Se ha lanzado una excepción** — el POS muestra PAYMENT212 del mismo modo, pero la tienda no puede determinar si se ha movido dinero. Antes de volver a intentarlo, compruebe con el proveedor de pagos si se ha realizado el cobro: la tienda deja el intento abierto y añade una nota al pedido para pedir al personal que lo compruebe y después cancele el intento en el POS.
+
+Una redirección a una página de su propia tienda se considera un éxito, por lo que puede devolver `get_return_url( $order )`.
+
+<details>
+<summary>Más información sobre un pedido enviado: la dirección, Volver a enviar, Cancelar factura</summary>
+
+- **La dirección** que aparece en la pantalla de envío y en el pedido es el valor de su primer campo `email` o `tel`.
+- **Se mantiene el estado de su pedido.** Mientras el pedido espera al cliente, el POS no lo devuelve a su propio estado abierto. La espera termina al registrar cualquier pago en el pedido, cuando el cliente paga a través de su enlace, al cancelar o reembolsar el pedido, o al utilizar **Cancelar factura**.
+- **Volver a enviar** abre el pedido en la caja con su pasarela seleccionada. Su primer campo `email` o `tel` se inicia como de costumbre, a partir de su fuente `prefill`; si queda vacío, contiene la última dirección. Al pulsar su botón, se ejecuta `process_payment()` de nuevo.
+- **Cancelar factura** es una operación que realiza la tienda, no su pasarela: el pedido vuelve a **POS abierto**, con una nota en el pedido. No necesita gestionar esta operación.
+
+</details>
+
+Los reembolsos se realizan mediante `process_refund()` de su pasarela cuando esta declara `supports( 'refunds' )`. Si no lo declara, se registra un reembolso y el dinero se devuelve manualmente.
+
+### ¿Devolver `failure` o lanzar una excepción? {#failure-or-throw}
+
+Ambas opciones muestran PAYMENT212 al cajero, por lo que el código de error por sí solo no le permite saber si se ha movido dinero. Su elección determina lo que ocurre después:
+
+- **Devuelva `failure`** con un aviso de error solo cuando sepa que no se ha movido dinero, por ejemplo si el proveedor ha rechazado la tarjeta o usted no ha enviado la solicitud de cobro. El POS trata el pedido como no pagado y el cajero puede volver a cobrar.
+- **Deje que se propague la excepción** cuando se haya enviado la solicitud de cobro y no pueda determinar qué ha ocurrido. El intento permanece abierto para comprobarlo con el proveedor, como se explica en **Se ha lanzado una excepción** más arriba. La tienda escribe la excepción en su registro, con el origen `woocommerce-pos`. Si no hay aviso de error, la notificación emergente muestra el mensaje de la excepción, por lo que debe redactar uno que el cajero pueda entender.
+
+## Conservar su formulario de pago {#keep-the-form}
+
+Mantenga `payment_fields()` tal como está. WCPOS 1.x nunca llama a los dos filtros, por lo que muestra la pasarela con ese formulario. En 2.x, la [pestaña Finalizar compra online](../pos/checkout/legacy-tab.mdx) muestra el formulario solo cuando la aplicación del dispositivo no puede representar sus campos. El mismo plugin de pasarela funciona con ambas versiones.
+
+## Si algo sale mal {#troubleshooting}
+
+<details>
+<summary>Mi pasarela no tiene recuadro en la pestaña Pagos</summary>
+
+- Actívela para el POS en **WP Admin > POS > Ajustes > Caja**. Consulte [Ofrecer un método de pago en la caja](../settings/wp-admin/checkout.mdx#enabling-a-gateway).
+- Sin WCPOS Pro, solo se pueden activar **Efectivo** y **Tarjeta**.
+- Compruebe qué envía la tienda: haga una solicitud `GET /wp-json/wcpos/v2/payment-methods`, con la sesión iniciada como un usuario que pueda utilizar el POS (sirve una contraseña de aplicación). Su método debería mostrar `"mode": "gateway"` dentro de `capture`, y un bloque `fields`.
+
+</details>
+
+<details>
+<summary>El recuadro aparece en «no disponible en este momento»</summary>
+
+Toque la línea para ver el motivo debajo del nombre de su pasarela:
+
+- **Actualice la aplicación para usar** y el nombre de su pasarela: la tienda envió un formato de campos más reciente del que puede leer la aplicación de este dispositivo. Actualice la aplicación. Mientras tanto, la pasarela está en la [pestaña Finalizar compra online](../pos/checkout/legacy-tab.mdx).
+- **Requiere conexión**: una pasarela con campos declarados se ejecuta en su tienda, por lo que la caja debe estar conectada.
+- **Cobra el pedido completo, por lo que no se puede usar si ya se ha recibido un pago**: el pedido ya tiene un pago. Una pasarela con campos declarados no puede utilizarse para una parte de un pago dividido.
+
+</details>
+
+<details>
+<summary>No aparece un campo que he declarado</summary>
+
+Su `id` está vacío o se ha utilizado dos veces, su nombre de `component` no es uno de los cuatro, un `select` no tiene opciones o contiene una opción cuyo `value` o `label` no es texto, o una `note` no tiene texto. Cada caso se registra en la tienda, en *WooCommerce > Estado > Registros*, con el origen `woocommerce-pos`.
+
+</details>
+
+<details>
+<summary>El cajero ve un error debajo de un campo</summary>
+
+Es el aviso de su `validate_fields()`. No se ha cobrado nada ni se registra ningún código de error. Consulte [Validación](#validation).
+
+</details>
+
+<details>
+<summary>El cajero ve PAYMENT212 después de pulsar el botón</summary>
+
+Su `process_payment()` ha devuelto `failure`, ha lanzado una excepción o ha redirigido a otro sitio. La notificación emergente muestra su aviso de error, el mensaje de la excepción si no añadió ningún aviso, o una línea con el nombre del sitio si ha habido una redirección. Las excepciones y las redirecciones a sitios externos también aparecen en el registro de la tienda, con el origen `woocommerce-pos`. Después de una excepción, el intento permanece abierto hasta que el personal lo comprueba con el proveedor y lo cancela en el POS. Consulte [PAYMENT212](../error-codes/PAYMENT212.mdx) y [¿Devolver `failure` o lanzar una excepción?](#failure-or-throw)
+
+</details>
+
+<details>
+<summary>El cajero ve PAYMENT113 después de enviar o cancelar</summary>
+
+La tienda ha realizado lo solicitado; solo ha fallado el guardado de la copia del pedido que tiene la caja. Se actualizará en la próxima sincronización y no es necesario repetir nada. Consulte [PAYMENT113](../error-codes/PAYMENT113.mdx).
+
+</details>
+
+## Qué necesita {#requirements}
+
+<RequirementsList>
+  <RequirementItem label="WCPOS">2.0 o posterior; Pro para pasarelas distintas de Efectivo y Tarjeta</RequirementItem>
+  <RequirementItem label="WooCommerce">Una pasarela que extienda <code>WC_Payment_Gateway</code></RequirementItem>
+</RequirementsList>
+
+## Ejemplos y recursos {#resources}
+
+- **Ejemplo:** [wcpos/email-invoice-gateway](https://github.com/wcpos/email-invoice-gateway) declara una nota, un campo de correo electrónico y una casilla de verificación, igual que en el ejemplo anterior, con su propio `validate_fields()`.
+- **Punto de partida:** la [Plantilla de pasarela de pago](./gateway-template.mdx).
+- **WooCommerce:** la [referencia de WC_Payment_Gateway](https://woocommerce.github.io/code-reference/classes/WC-Payment-Gateway.html).
+
+## Documentación relacionada {#related-documentation}
+
+<LinkCards>
+  <LinkCard to="/developers/gateway-template" title="Plantilla de pasarela de pago" description="Cree una pasarela de pago para el POS a partir de un archivo PHP" />
+  <LinkCard to="/sell/take-payment/email-invoice" title="Factura por correo electrónico" description="La pasarela que declara sus campos actualmente" />
+  <LinkCard to="/sell/take-payment/payment-screen" title="El panel de cobro" description="Dónde ve el cajero sus campos" />
+</LinkCards>

@@ -1,0 +1,283 @@
+---
+title: Afrekenvelden voor betaalgateways
+slug: /developers/gateway-checkout-fields
+sidebar_label: Afrekenvelden voor betaalgateways
+sidebar_position: 10
+description: "Voor ontwikkelaars van betaalgateways: met twee filters tekent de POS de afrekenvelden van je gateway in het betaalpaneel met zijn eigen bediening, en voert vervolgens het process_payment() van je gateway uit met wat de kassamedewerker invoert."
+---
+
+import RequirementsList from '@site/src/components/RequirementsList';
+import RequirementItem from '@site/src/components/RequirementItem';
+import LinkCards from '@site/src/components/LinkCards';
+import LinkCard from '@site/src/components/LinkCard';
+
+Deze pagina is bedoeld voor ontwikkelaars van een WooCommerce-betaalgateway. Met twee filters geef je aan de POS door welke velden je gateway nodig heeft. De POS geeft die velden vervolgens met eigen bedieningselementen weer op het [betaalpaneel](../pos/checkout/payment-methods.mdx), geeft je gateway een eigen tegel en voert `validate_fields()` en `process_payment()` van je gateway uit met de invoer van de kassamedewerker. Je hoeft je betaalcode niet te wijzigen.
+
+Bouw je een nieuwe gateway? Begin met het [Gatewaysjabloon](./gateway-template.mdx). De gateway die deze filters momenteel gebruikt, is [Factuur per e-mail](../payment/gateways/email-invoice.mdx).
+
+:::info Pro-functie
+Zonder [WCPOS Pro](../getting-started/pro-license.mdx) biedt de kassa alleen Contant en Kaart aan, dus voor je gateway is Pro nodig.
+:::
+
+Dit doe je, in deze volgorde:
+
+1. Meld je gateway aan: retourneer `gateway` vanuit het filter [`wcpos_payment_method_capture_mode`](#capture-mode).
+2. Declareer de velden met het filter [`wcpos_payment_method_fields`](#declare-the-fields): kies uit de vier [componenten](#components) en stel de tekst op [de knop](#the-verb) in.
+3. Behoud je `validate_fields()` en `process_payment()`. De POS voert ze uit met de invoer van de kassamedewerker. Zie [Validatie](#validation), [Wat de POS met het resultaat doet](#outcome) en [`failure` retourneren of een exception werpen?](#failure-or-throw)
+4. Schakel de gateway voor de POS in onder **WP Admin > POS > Instellingen > Kassa**. Zie [Een betaalmethode aan de kassa aanbieden](../settings/wp-admin/checkout.mdx#enabling-a-gateway).
+5. Probeer het aan de kassa. [Hoe je velden bij het afrekenen verschijnen](#what-the-cashier-sees) beschrijft wat je hoort te zien.
+
+Geen tegel aan de kassa? Zie [Als er iets misgaat](#troubleshooting).
+
+## Hoe je velden bij het afrekenen verschijnen {#what-the-cashier-sees}
+
+Zonder deze filters wordt een gateway van derden alleen weergegeven op het tabblad [Afrekenpagina webshop](../pos/checkout/legacy-tab.mdx), als de eigen WooCommerce-betaalpagina binnen de POS. Met de filters krijgt de gateway een tegel op het tabblad **Betalingen**, naast **Contant** en **Kaart**:
+
+1. De kassamedewerker drukt op **Afrekenen** en tikt op de tegel van je gateway.
+2. Je velden verschijnen boven het numerieke toetsenbord, in de volgorde waarin je ze hebt gedeclareerd. Waar je een bron hebt opgegeven, zijn ze al ingevuld.
+3. De knop toont je tekst en het openstaande bedrag, bijvoorbeeld **Factuur verzenden · $45.00**. Een gateway met gedeclareerde velden verwerkt altijd het hele openstaande bedrag, dus het numerieke toetsenbord is vergrendeld.
+4. Zolang niet elk verplicht veld een waarde heeft, toont de regel onder het bedrag **Voer in** en het label van het veld, ook bij een keuzelijst, en blijft de knop grijs. Een lege keuzelijst toont **Kies** en het label in de lijst.
+5. De kassamedewerker drukt op de knop. De POS verstuurt de waarden naar je gateway, die werkt zoals bij het afrekenen in je webshop.
+
+Wat er daarna gebeurt, hangt af van wat je gateway met de bestelling heeft gedaan: deze is **betaald**, heeft de status gekregen die de winkel voor je gateway heeft ingesteld, of is naar de klant **verzonden** om later te betalen. Zie [Wat de POS met het resultaat doet](#outcome).
+
+## De twee filters {#the-two-filters}
+
+Beide filters krijgen het gatewayobject als tweede argument. Retourneer voor elke gateway die niet van jou is het eerste argument ongewijzigd.
+
+### Aanmelden: stel de verwerkingsmodus in op `gateway` {#capture-mode}
+
+```php
+add_filter( 'wcpos_payment_method_capture_mode', 'my_gateway_pos_mode', 10, 2 );
+
+function my_gateway_pos_mode( $mode, $gateway ) {
+	return 'my_gateway' === $gateway->id ? 'gateway' : $mode;
+}
+```
+
+### De velden declareren {#declare-the-fields}
+
+Retourneer een array met `schema` (altijd `1`), een `verb` voor [de knop](#the-verb) en je `components` in de volgorde waarin de kassamedewerker ze moet zien. Hier wordt elke component eerst opgebouwd en vervolgens in de juiste volgorde in de lijst gezet.
+
+```php
+add_filter( 'wcpos_payment_method_fields', 'my_gateway_pos_fields', 10, 2 );
+
+function my_gateway_pos_fields( $fields, $gateway ) {
+	if ( 'my_gateway' !== $gateway->id ) {
+		return $fields;
+	}
+
+	$note = array(
+		'component' => 'note',
+		'text'      => __( 'The customer gets an email with a link to pay.', 'my-gateway' ),
+	);
+
+	$email = array(
+		'component' => 'field',
+		'id'        => 'my_gateway_email',
+		'input'     => 'email',
+		'label'     => __( 'Email address', 'my-gateway' ),
+		'required'  => true,
+		'default'   => '',
+		'prefill'   => 'order.billing.email',
+	);
+
+	$save_email = array(
+		'component' => 'checkbox',
+		'id'        => 'my_gateway_save_email',
+		'label'     => __( 'Save email to billing address', 'my-gateway' ),
+		'default'   => false,
+	);
+
+	return array(
+		'schema'     => 1,
+		'verb'       => array(
+			'kind'  => 'send',
+			'label' => __( 'Send invoice', 'my-gateway' ),
+		),
+		'components' => array( $note, $email, $save_email ),
+	);
+}
+```
+
+De POS verstuurt elke waarde onder de `id` van de component, net zoals een browser je afrekenformulier verstuurt. Je `validate_fields()` en `process_payment()` lezen `$_POST` zoals ze nu al doen. Een aangevinkt selectievakje komt binnen als `'1'`. Een niet-aangevinkt vakje wordt niet verstuurd.
+
+## Componenten {#components}
+
+De POS geeft één component per regel weer, in de volgorde waarin je ze declareert. Er zijn geen kolommen, groepen of velden die verschijnen of verdwijnen op basis van de waarde van een ander veld.
+
+### `field` {#component-field}
+
+- **Sleutels:** `id`, `label`, `input` (`text`, `email`, `tel` of `number`), `required`, `default`, `prefill`
+- **De kassamedewerker ziet:** een tekstveld met het bijpassende toetsenbord
+- **Je gateway ontvangt:** de ingevoerde tekst
+
+### `checkbox` {#component-checkbox}
+
+- **Sleutels:** `id`, `label`, `default` (`true` of `false`)
+- **De kassamedewerker ziet:** een selectievakje met het bijbehorende label
+- **Je gateway ontvangt:** `'1'` als het is aangevinkt, anders niets
+
+### `select` {#component-select}
+
+- **Sleutels:** `id`, `label`, `required`, `default`, `options`: een lijst met paren van `value` en `label`
+- **De kassamedewerker ziet:** een keuzelijst
+- **Je gateway ontvangt:** de `value` van de gekozen optie
+
+### `note` {#component-note}
+
+- **Sleutels:** `text`
+- **De kassamedewerker ziet:** één regel tekst in een gedempte kleur
+- **Je gateway ontvangt:** niets
+
+<details>
+<summary>De regels die de winkel op je blok toepast</summary>
+
+- **`id`** is de `$_POST`-sleutel van je gateway. Gebruik dezelfde sleutels als in je `payment_fields()`-formulier, zodat beide routes dezelfde waarden lezen.
+- **Tekst** — `label`, `text` en de labels van opties bevatten je eigen tekst, vertaald zoals de titel van je gateway. De winkel schoont deze op tot platte tekst, zodat HTML-tags niet verschijnen.
+- **`prefill`** geeft aan waar een `field` zijn beginwaarde vandaan haalt: `order.billing.email` of `order.billing.phone`, uit het factuuradres van de bestelling. Als die waarde leeg is, begint het veld met zijn `default`.
+- **`required`** geldt voor een `field` en een `select`. Een selectievakje is nooit verplicht.
+- Een **`input`** die niet een van de vier is, wordt `text`.
+- **Een standaardwaarde van `select`** die niet tot de opties behoort, wordt weggelaten, zodat de lijst leeg begint.
+- **Overgeslagen en gelogd** — de winkel laat een component weg en schrijft een regel naar het logboek onder *WooCommerce > Status > Logs*, bron `woocommerce-pos`, wanneer:
+  - de naam van `component` niet een van de vier is
+  - een `field`, `checkbox` of `select` een lege of al gebruikte `id` heeft
+  - een `select` geen opties heeft, of een optie waarvan de `value` of het `label` geen tekst is
+  - een `note` lege tekst heeft. Als je notitie de beschrijving van je gateway toont, laat de notitie dan weg wanneer de beschrijving leeg is.
+- **`schema`** is `1`. De winkel stuurt altijd schema 1 naar de POS, ongeacht wat je retourneert.
+
+</details>
+
+## De knop {#the-verb}
+
+`verb.label` is je tekst voor de knop. De knop toont je label, een punt en het bedrag, zoals in **Factuur verzenden · $45.00**. Als je het label weglaat, gebruikt de POS de titel van je gateway.
+
+`verb.kind` is `take` of `send`. Als je het weglaat, is het `take`. Stel het in op wat je gateway normaal doet. De knop verandert hier momenteel niet door, en het bepaalt nooit het resultaat: dat wordt bepaald door wat je `process_payment()` met de bestelling doet.
+
+## Validatie {#validation}
+
+Vóór het versturen controleert de POS alleen of elk verplicht `field` en elke verplichte `select` een waarde heeft. Controleer al het overige in `validate_fields()` en voeg een foutmelding toe wanneer een waarde onjuist is. Geef de `id` van het veld mee met de melding om deze onder dat veld te tonen:
+
+<details>
+<summary>Voorbeeld: validate_fields() met een melding bij een veld</summary>
+
+```php
+public function validate_fields() {
+	$field = array( 'id' => 'my_gateway_email' );
+	if ( ! is_email( wp_unslash( $_POST['my_gateway_email'] ?? '' ) ) ) {
+		wc_add_notice( __( 'Please enter a valid email address.', 'my-gateway' ), 'error', $field );
+		return false;
+	}
+	return true;
+}
+```
+
+</details>
+
+Een melding zonder `id`, of met een `id` die je niet hebt gedeclareerd, verschijnt onder alle velden. Als je `false` retourneert zonder melding, verschijnt *De betaalmethode heeft de ingevoerde gegevens geweigerd.* In alle gevallen is er niets geïnd en wordt er geen foutcode getoond: de kassamedewerker corrigeert de invoer en drukt opnieuw op de knop.
+
+## Wat de POS met het resultaat doet {#outcome}
+
+Nadat `process_payment()` is teruggekeerd, leest de POS aan de bestelling af wat er is gebeurd:
+
+- **Betaald** — je gateway heeft `payment_complete()` aangeroepen of een status ingesteld die WooCommerce als betaald beschouwt. De POS registreert één betaling voor het besteltotaal en rondt de verkoop af met een bon, net als bij elke andere methode.
+- **Afgerond met de status van je gateway** — je gateway heeft `success` geretourneerd en de bestelling onbetaald gelaten, met de **Bestelstatus** die de winkel voor je gateway heeft gekozen in de POS-kassa-instellingen. De verkoop wordt aan de kassa afgerond, met een bestelnotitie. Zie [Hoe de kassa met de status omgaat](../settings/wp-admin/checkout.mdx#order-status-at-the-till).
+- **Verzonden** — je gateway heeft `success` geretourneerd en de bestelling onbetaald gelaten met een andere status, bijvoorbeeld **Wachtend op betaling** met een per e-mail verstuurde factuur. Het afrekenscherm verandert in het scherm **Factuur verzonden**, met **aan** en het adres dat de kassamedewerker heeft ingevoerd, en het **verschuldigde** bedrag. De verkoop verdwijnt van de kassa en de bestelling wacht op de klant op het scherm [Bestellingen](../orders/index.mdx), waar de kassamedewerker kan kiezen voor **Opnieuw verzenden** of **Factuur annuleren**. Zie [Na het verzenden](../payment/gateways/email-invoice.mdx#invoice-sent).
+- **Geweigerd** — `process_payment()` heeft `failure` geretourneerd of geprobeerd de kassamedewerker naar een andere site door te sturen. De POS logt [PAYMENT212](../error-codes/PAYMENT212.mdx) en toont een pop-upmelding: je foutmelding bij een mislukking, of een regel met de naam van de site bij een omleiding. De POS registreert geen betaling en de bestelling krijgt de vorige betaalmethode terug.
+- **Exception geworpen** — de POS toont PAYMENT212 op dezelfde manier, maar de winkel kan niet bepalen of er geld is overgemaakt. Controleer vóór een nieuwe poging bij de betaalprovider of er geld is geïnd: de winkel laat de poging openstaan en voegt een bestelnotitie toe met het verzoek aan medewerkers om dit te controleren en daarna de poging in de POS te annuleren.
+
+Een omleiding naar een pagina van je eigen winkel geldt als geslaagd, dus je kunt `get_return_url( $order )` retourneren.
+
+<details>
+<summary>Meer over een verzonden bestelling: het adres, Opnieuw verzenden, Factuur annuleren</summary>
+
+- **Het adres** op het verzendscherm en bij de bestelling is de waarde van je eerste `email`- of `tel`-veld.
+- **Je bestelstatus blijft behouden.** Terwijl de bestelling op de klant wacht, zet de POS deze niet terug naar zijn eigen open status. Het wachten eindigt zodra er een betaling voor de bestelling wordt ontvangen, de klant via je link betaalt, de bestelling wordt geannuleerd of terugbetaald, of je **Factuur annuleren** kiest.
+- **Opnieuw verzenden** opent de bestelling aan de kassa met je gateway geselecteerd. Je eerste `email`- of `tel`-veld begint zoals gebruikelijk met de waarde uit zijn `prefill`-bron. Als het daardoor leeg blijft, bevat het het laatst gebruikte adres. Als je op de knop drukt, wordt `process_payment()` opnieuw uitgevoerd.
+- **Factuur annuleren** wordt door de winkel afgehandeld, niet door je gateway: de bestelling gaat terug naar **POS open**, met een bestelnotitie. Je hoeft dit niet af te handelen.
+
+</details>
+
+Terugbetalingen verlopen via `process_refund()` van je gateway wanneer deze `supports( 'refunds' )` declareert. Zonder die ondersteuning wordt een terugbetaling geregistreerd en wordt het geld handmatig teruggegeven.
+
+### `failure` retourneren of een exception werpen? {#failure-or-throw}
+
+Beide tonen de kassamedewerker PAYMENT212. Alleen aan de foutcode is dus niet te zien of er geld is overgemaakt. Je keuze bepaalt wat er daarna gebeurt:
+
+- **Retourneer `failure`** met een foutmelding alleen als je weet dat er geen geld is overgemaakt, bijvoorbeeld wanneer de provider de kaart heeft geweigerd of je het betaalverzoek nooit hebt verstuurd. De POS behandelt de bestelling als onbetaald en de kassamedewerker kan opnieuw een betaling innen.
+- **Laat de exception door** wanneer het betaalverzoek is verstuurd en je niet kunt bepalen wat er is gebeurd. De poging blijft openstaan voor controle bij de provider, zoals hierboven onder **Exception geworpen**. De winkel schrijft de exception naar het logboek, bron `woocommerce-pos`. Zonder foutmelding toont de pop-upmelding de tekst van de exception, dus schrijf een tekst die een kassamedewerker begrijpt.
+
+## Behoud je betaalformulier {#keep-the-form}
+
+Laat `payment_fields()` zoals het is. WCPOS 1.x roept de twee filters nooit aan en toont je gateway dus met dat formulier. In 2.x toont het tabblad [Afrekenpagina webshop](../pos/checkout/legacy-tab.mdx) het formulier alleen wanneer de app op het apparaat je velden niet kan weergeven. Dezelfde gateway-plug-in werkt met beide versies.
+
+## Als er iets misgaat {#troubleshooting}
+
+<details>
+<summary>Mijn gateway heeft geen tegel op het tabblad Betalingen</summary>
+
+- Schakel deze voor de POS in onder **WP Admin > POS > Instellingen > Kassa**. Zie [Een betaalmethode aan de kassa aanbieden](../settings/wp-admin/checkout.mdx#enabling-a-gateway).
+- Zonder WCPOS Pro kun je alleen **Contant** en **Kaart** inschakelen.
+- Controleer wat de winkel verstuurt: doe een verzoek met `GET /wp-json/wcpos/v2/payment-methods`, aangemeld als een gebruiker die de POS mag gebruiken (een applicatiewachtwoord werkt). Bij je methode hoort onder `capture` de waarde `"mode": "gateway"` te staan, en er hoort een `fields`-blok te zijn.
+
+</details>
+
+<details>
+<summary>De tegel staat onder ‘momenteel niet beschikbaar’</summary>
+
+Tik op de regel om onder de naam van je gateway te zien waarom:
+
+- **Werk de app bij om te gebruiken** en de naam van je gateway: de winkel heeft een veldenindeling verzonden die nieuwer is dan de app op dit apparaat kan lezen. Werk de app bij. In de tussentijd staat de gateway op het tabblad [Afrekenpagina webshop](../pos/checkout/legacy-tab.mdx).
+- **Verbinding nodig**: een gateway met gedeclareerde velden wordt op je winkel uitgevoerd, dus de kassa moet online zijn.
+- **Verwerkt de hele bestelling, dus niet nadat er al een betaling is ontvangen**: de bestelling bevat al een betaling. Een gateway met gedeclareerde velden kan geen onderdeel zijn van een gesplitste betaling.
+
+</details>
+
+<details>
+<summary>Een veld dat ik heb gedeclareerd verschijnt niet</summary>
+
+De `id` is leeg of wordt twee keer gebruikt, de naam van `component` is niet een van de vier, een `select` heeft geen opties of een optie waarvan de `value` of het `label` geen tekst is, of een `note` heeft geen tekst. Elk geval wordt op de winkel gelogd onder *WooCommerce > Status > Logs*, bron `woocommerce-pos`.
+
+</details>
+
+<details>
+<summary>De kassamedewerker ziet een fout onder een veld</summary>
+
+Dat is je melding uit `validate_fields()`. Er is niets geïnd en er wordt geen foutcode gelogd. Zie [Validatie](#validation).
+
+</details>
+
+<details>
+<summary>De kassamedewerker ziet PAYMENT212 na het indrukken van de knop</summary>
+
+Je `process_payment()` heeft `failure` geretourneerd, een exception geworpen of naar een andere site omgeleid. De pop-upmelding toont je foutmelding, de tekst van de exception als je geen melding hebt toegevoegd, of een regel met de naam van de site bij een omleiding. Exceptions en omleidingen naar andere sites staan ook in het logboek van de winkel, bron `woocommerce-pos`. Na een exception blijft de poging openstaan totdat medewerkers dit bij de provider controleren en de poging in de POS annuleren. Zie [PAYMENT212](../error-codes/PAYMENT212.mdx) en [`failure` retourneren of een exception werpen?](#failure-or-throw)
+
+</details>
+
+<details>
+<summary>De kassamedewerker ziet PAYMENT113 na het verzenden of annuleren</summary>
+
+De winkel heeft de gevraagde actie uitgevoerd; alleen de lokale kopie van de bestelling op de kassa is niet opgeslagen. Deze wordt bij de volgende synchronisatie bijgewerkt. Je hoeft niets te herhalen. Zie [PAYMENT113](../error-codes/PAYMENT113.mdx).
+
+</details>
+
+## Wat je nodig hebt {#requirements}
+
+<RequirementsList>
+  <RequirementItem label="WCPOS">2.0 of later; Pro voor andere gateways dan Contant en Kaart</RequirementItem>
+  <RequirementItem label="WooCommerce">Een gateway die een uitbreiding is van <code>WC_Payment_Gateway</code></RequirementItem>
+</RequirementsList>
+
+## Voorbeelden en bronnen {#resources}
+
+- **Voorbeeld:** [wcpos/email-invoice-gateway](https://github.com/wcpos/email-invoice-gateway) declareert een notitie, een e-mailveld en een selectievakje, net als hierboven, met een eigen `validate_fields()`.
+- **Uitgangspunt:** het [Gatewaysjabloon](./gateway-template.mdx).
+- **WooCommerce:** de [referentie voor WC_Payment_Gateway](https://woocommerce.github.io/code-reference/classes/WC-Payment-Gateway.html).
+
+## Gerelateerde documentatie {#related-documentation}
+
+<LinkCards>
+  <LinkCard to="/developers/gateway-template" title="Gatewaysjabloon" description="Bouw een POS-betaalgateway met één PHP-bestand" />
+  <LinkCard to="/sell/take-payment/email-invoice" title="Factuur per e-mail" description="De gateway die momenteel zijn velden declareert" />
+  <LinkCard to="/sell/take-payment/payment-screen" title="Het betaalpaneel" description="Waar de kassamedewerker je velden ziet" />
+</LinkCards>

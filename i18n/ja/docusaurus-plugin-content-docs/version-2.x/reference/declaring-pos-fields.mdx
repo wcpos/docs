@@ -1,0 +1,283 @@
+---
+title: ゲートウェイの会計フィールド
+slug: /developers/gateway-checkout-fields
+sidebar_label: ゲートウェイの会計フィールド
+sidebar_position: 10
+description: "決済ゲートウェイ開発者向け：二つのフィルターで、POS の支払いパネルに独自のコントロールを使ってゲートウェイの決済フィールドを表示し、レジ係が入力した値でゲートウェイの process_payment() を実行できます。"
+---
+
+import RequirementsList from '@site/src/components/RequirementsList';
+import RequirementItem from '@site/src/components/RequirementItem';
+import LinkCards from '@site/src/components/LinkCards';
+import LinkCard from '@site/src/components/LinkCard';
+
+このページはWooCommerceの決済ゲートウェイ開発者向けです。2つのフィルターで、ゲートウェイに必要なフィールドをPOSに伝えます。POSは独自のコントロールで[支払いペイン](../pos/checkout/payment-methods.mdx)にフィールドを表示し、ゲートウェイ専用のタイルを用意して、レジ係の入力値でゲートウェイの`validate_fields()`と`process_payment()`を実行します。決済コードを変更する必要はありません。
+
+ゲートウェイを最初から作成する場合は、[ゲートウェイテンプレート](./gateway-template.mdx)から始めてください。現在これらのフィルターを使用しているゲートウェイは、[メール請求書](../payment/gateways/email-invoice.mdx)です。
+
+:::info Pro機能
+[WCPOS Pro](../getting-started/pro-license.mdx)がない場合、レジでは現金とカードしか利用できないため、作成したゲートウェイの利用にはProが必要です。
+:::
+
+次の順序で設定します。
+
+1. ゲートウェイを対応させます。[`wcpos_payment_method_capture_mode`](#capture-mode)フィルターで`gateway`を返してください。
+2. [`wcpos_payment_method_fields`](#declare-the-fields)フィルターでフィールドを宣言します。4種類の[コンポーネント](#components)から選び、[ボタン](#the-verb)の文言を設定します。
+3. `validate_fields()`と`process_payment()`はそのまま使用します。POSはレジ係の入力値を使って実行します。[検証](#validation)、[結果に応じたPOSの動作](#outcome)、[`failure`を返すか、例外をスローするか](#failure-or-throw)を参照してください。
+4. **WP Admin > POS > 設定 > レジ**で、POS用にゲートウェイを有効にします。[レジで支払い方法を利用できるようにする](../settings/wp-admin/checkout.mdx#enabling-a-gateway)を参照してください。
+5. レジで試してください。表示される内容は[会計画面でのフィールドの表示](#what-the-cashier-sees)を参照してください。
+
+レジにタイルが表示されない場合は、[問題が起きた場合](#troubleshooting)を参照してください。
+
+## 会計画面でのフィールドの表示 {#what-the-cashier-sees}
+
+これらのフィルターを使わない場合、サードパーティ製の決済ゲートウェイは、POS内の[オンラインストアの購入手続きタブ](../pos/checkout/legacy-tab.mdx)に、そのゲートウェイ独自のWooCommerce支払いページとしてのみ表示されます。フィルターを使うと、**支払い**タブに、**現金**や**カード**と並んでゲートウェイのタイルが表示されます：
+
+1. レジ係が**チェックアウト**を押し、ゲートウェイのタイルをタップします。
+2. フィールドは宣言した順にテンキーの上に表示されます。値の取得元を指定したフィールドには、値があらかじめ入力されます。
+3. ボタンには指定した文言と残額が表示されます。例：**請求書を送信 · $45.00**。フィールドを宣言するゲートウェイは常に残額全体を扱うため、テンキーはロックされます。
+4. すべての必須フィールドに値が入るまで、金額の下には**入力**とフィールドのラベルが表示され、ボタンはグレー表示のままです。リストも同様です。空のリストには、リスト内に**選択**とそのラベルが表示されます。
+5. レジ係がボタンを押すと、POSが値をゲートウェイに送信します。ゲートウェイはウェブの会計画面と同じように実行されます。
+
+その後の動作は、ゲートウェイが注文に行った処理によって決まります。**支払済み**になるか、店舗がそのゲートウェイ用に指定したステータスになるか、後から支払えるよう顧客に**送信済み**になります。[結果に応じたPOSの動作](#outcome)を参照してください。
+
+## 2つのフィルター {#the-two-filters}
+
+どちらのフィルターも、第2引数でゲートウェイオブジェクトを受け取ります。自分のゲートウェイ以外の場合は、第1引数をそのまま返してください。
+
+### 対応を有効化：決済モードを`gateway`に設定 {#capture-mode}
+
+```php
+add_filter( 'wcpos_payment_method_capture_mode', 'my_gateway_pos_mode', 10, 2 );
+
+function my_gateway_pos_mode( $mode, $gateway ) {
+	return 'my_gateway' === $gateway->id ? 'gateway' : $mode;
+}
+```
+
+### フィールドの宣言 {#declare-the-fields}
+
+`schema`（常に`1`）、[ボタン](#the-verb)用の`verb`、レジ係に表示する順に並べた`components`を含む配列を返します。この例では各コンポーネントを先に作成してから、順に並べています。
+
+```php
+add_filter( 'wcpos_payment_method_fields', 'my_gateway_pos_fields', 10, 2 );
+
+function my_gateway_pos_fields( $fields, $gateway ) {
+	if ( 'my_gateway' !== $gateway->id ) {
+		return $fields;
+	}
+
+	$note = array(
+		'component' => 'note',
+		'text'      => __( 'The customer gets an email with a link to pay.', 'my-gateway' ),
+	);
+
+	$email = array(
+		'component' => 'field',
+		'id'        => 'my_gateway_email',
+		'input'     => 'email',
+		'label'     => __( 'Email address', 'my-gateway' ),
+		'required'  => true,
+		'default'   => '',
+		'prefill'   => 'order.billing.email',
+	);
+
+	$save_email = array(
+		'component' => 'checkbox',
+		'id'        => 'my_gateway_save_email',
+		'label'     => __( 'Save email to billing address', 'my-gateway' ),
+		'default'   => false,
+	);
+
+	return array(
+		'schema'     => 1,
+		'verb'       => array(
+			'kind'  => 'send',
+			'label' => __( 'Send invoice', 'my-gateway' ),
+		),
+		'components' => array( $note, $email, $save_email ),
+	);
+}
+```
+
+POSは、ブラウザーが会計フォームを送信するのと同じように、各コンポーネントの`id`をキーとして値を送信します。`validate_fields()`と`process_payment()`は従来どおり`$_POST`を読み取ります。チェック済みのチェックボックスは`'1'`として届き、未チェックの場合は送信されません。
+
+## コンポーネント {#components}
+
+POSは宣言された順に、1行につき1つのコンポーネントを表示します。列やグループ、他のフィールドの値に応じて表示・非表示を切り替えるフィールドはありません。
+
+### `field` {#component-field}
+
+- **キー：** `id`、`label`、`input`（`text`、`email`、`tel`、`number`のいずれか）、`required`、`default`、`prefill`
+- **レジ係に表示されるもの：** 対応するキーボードを使うテキストボックス
+- **ゲートウェイが受け取るもの：** 入力されたテキスト
+
+### `checkbox` {#component-checkbox}
+
+- **キー：** `id`、`label`、`default`（`true`または`false`）
+- **レジ係に表示されるもの：** ラベル付きのチェックボックス
+- **ゲートウェイが受け取るもの：** チェック済みなら`'1'`、未チェックなら何も受け取りません
+
+### `select` {#component-select}
+
+- **キー：** `id`、`label`、`required`、`default`、`options`：`value`と`label`のペアのリスト
+- **レジ係に表示されるもの：** 選択用のリスト
+- **ゲートウェイが受け取るもの：** 選択された項目の`value`
+
+### `note` {#component-note}
+
+- **キー：** `text`
+- **レジ係に表示されるもの：** 控えめな色の1行のテキスト
+- **ゲートウェイが受け取るもの：** なし
+
+<details>
+<summary>店舗側がブロックに適用するルール</summary>
+
+- **`id`** はゲートウェイの`$_POST`キーです。どちらの経路でも同じ値を読み取れるよう、`payment_fields()`フォームと同じキーを使用してください。
+- **テキスト** — `label`、`text`、選択肢のラベルは自由に設定でき、ゲートウェイ名と同じように翻訳します。店舗側でプレーンテキストに整えるため、HTMLタグは表示されません。
+- **`prefill`** は`field`の初期値の取得元を指定します。注文の請求先住所にある`order.billing.email`または`order.billing.phone`を使用できます。値が空の場合は、`default`を初期値にします。
+- **`required`** は`field`と`select`に適用されます。チェックボックスを必須にはできません。
+- **`input`** が4種類のいずれでもない場合は、`text`になります。
+- **`select`の既定値**が選択肢にない場合は無視され、リストは未選択の状態で表示されます。
+- **省略してログに記録** — 次の場合、店舗側はコンポーネントを省略し、*WooCommerce > ステータス > ログ*のソース`woocommerce-pos`に1行記録します。
+  - `component`名が4種類のいずれでもない場合
+  - `field`、`checkbox`、`select`の`id`が空、またはすでに使われている場合
+  - `select`に選択肢がない、または選択肢の`value`か`label`がテキストではない場合
+  - `note`のテキストが空の場合。ゲートウェイの説明を注記として表示するなら、説明が空のときは注記を省略してください。
+- **`schema`** は`1`です。返す値にかかわらず、店舗は常にスキーマ1をPOSに送信します。
+
+</details>
+
+## ボタン {#the-verb}
+
+`verb.label`はボタンの文言です。ボタンにはラベル、中点、金額の順に、例えば**請求書を送信 · $45.00**と表示されます。ラベルを省略すると、POSはゲートウェイ名を使用します。
+
+`verb.kind`は`take`または`send`です。省略すると`take`になります。ゲートウェイの通常の動作に合わせて設定してください。現時点ではこの値でボタンは変わらず、結果の判定にも使いません。結果は`process_payment()`が注文に行った処理で決まります。
+
+## 検証 {#validation}
+
+送信前にPOSが確認するのは、必須の`field`と`select`にすべて値があるかどうかだけです。それ以外は`validate_fields()`で検証し、値が正しくない場合はエラー通知を追加してください。特定のフィールドの下にメッセージを表示するには、通知と一緒にそのフィールドの`id`を渡します。
+
+<details>
+<summary>例：フィールドごとの通知を使うvalidate_fields()</summary>
+
+```php
+public function validate_fields() {
+	$field = array( 'id' => 'my_gateway_email' );
+	if ( ! is_email( wp_unslash( $_POST['my_gateway_email'] ?? '' ) ) ) {
+		wc_add_notice( __( 'Please enter a valid email address.', 'my-gateway' ), 'error', $field );
+		return false;
+	}
+	return true;
+}
+```
+
+</details>
+
+`id`がない通知や、宣言していない`id`を指定した通知は、すべてのフィールドの下に表示されます。通知なしで`false`を返すと、*入力された内容が支払い方法によって拒否されました。* と表示されます。いずれの場合も決済は行われず、エラーコードも表示されません。レジ係は入力を修正し、もう一度ボタンを押します。
+
+## 結果に応じたPOSの動作 {#outcome}
+
+POSは`process_payment()`が戻った後、注文から処理結果を読み取ります。
+
+- **支払済み** — ゲートウェイが`payment_complete()`を呼び出したか、WooCommerceが支払済みとみなすステータスを設定した場合です。POSは注文合計に対して1件の支払いを記録し、他の支払い方法と同様にレシートを伴って売上を完了します。
+- **ゲートウェイの指定ステータスで完了** — ゲートウェイが`success`を返し、未払いのまま、店舗がPOSの会計設定でそのゲートウェイ用に選んだ**注文ステータス**にした場合です。注文メモを付けてレジでの売上を終了します。[レジでのステータスの扱い](../settings/wp-admin/checkout.mdx#order-status-at-the-till)を参照してください。
+- **送信済み** — ゲートウェイが`success`を返し、未払いのまま別のステータスにした場合です。例えば、請求書をメール送信して**支払い待ち**にした場合が該当します。会計画面は**請求書送信済み**画面に切り替わり、**送信先**とレジ係が入力した宛先、**未払い**額が表示されます。売上はレジから離れ、注文は[注文](../orders/index.mdx)画面で顧客の支払いを待ちます。レジ係はそこで**再送信**や**請求書をキャンセル**を実行できます。[送信後](../payment/gateways/email-invoice.mdx#invoice-sent)を参照してください。
+- **拒否** — `process_payment()`が`failure`を返したか、レジ係を別のサイトに移動させようとした場合です。POSは[PAYMENT212](../error-codes/PAYMENT212.mdx)を記録し、トースト通知を表示します。失敗の場合はゲートウェイのエラー通知、リダイレクトの場合はサイト名を含む文が表示されます。支払いは記録されず、注文の支払い方法は元に戻ります。
+- **例外の発生** — POSは同様にPAYMENT212を表示しますが、店舗側では金銭の移動があったか判断できません。再試行する前に、決済プロバイダーに代金を受領したか確認してください。店舗側は決済試行を未完了のまま残し、スタッフに確認を促す注文メモを追加します。確認後、POSでその試行をキャンセルしてください。
+
+自分の店舗内のページへのリダイレクトは成功とみなされるため、`get_return_url( $order )`を返しても問題ありません。
+
+<details>
+<summary>送信済み注文の詳細：宛先、再送信、請求書をキャンセル</summary>
+
+- 送信済み画面と注文に表示される**宛先**は、最初の`email`または`tel`フィールドの値です。
+- **設定した注文ステータスは維持されます。** 顧客の支払いを待つ間、POSは独自の未完了ステータスに戻しません。注文に対して支払いを受け付ける、顧客がリンクから支払う、注文をキャンセルまたは払い戻す、あるいは**請求書をキャンセル**を実行すると、待機が終了します。
+- **再送信**では、ゲートウェイを選択した状態でレジに注文を開きます。最初の`email`または`tel`フィールドには、通常どおり`prefill`の取得元から初期値を設定します。それでも空の場合は、前回の宛先が入ります。ボタンを押すと`process_payment()`を再実行します。
+- **請求書をキャンセル**はゲートウェイではなく店舗側で処理します。注文は注文メモ付きで**POS未完了**に戻ります。ゲートウェイ側で処理する必要はありません。
+
+</details>
+
+ゲートウェイが`supports( 'refunds' )`を宣言している場合、払い戻しはその`process_refund()`で処理します。宣言がない場合は払い戻しを記録し、返金は手作業で行います。
+
+### `failure`を返すか、例外をスローするか {#failure-or-throw}
+
+どちらもレジ係にはPAYMENT212が表示されるため、エラーコードだけでは金銭の移動があったか判断できません。どちらを選ぶかで、その後の動作が決まります。
+
+- エラー通知とともに **`failure`を返す**のは、金銭の移動がなかったと確実にわかる場合だけにしてください。例えば、プロバイダーがカードを拒否した場合や、決済リクエストを送信していない場合です。POSは注文を未払いとして扱い、レジ係は再度決済できます。
+- 決済リクエストを送信したものの、結果を判断できない場合は**例外をそのまま伝播**させてください。前述の**例外の発生**と同様に、プロバイダーに確認するため、試行は未完了のまま残ります。店舗はソース`woocommerce-pos`のログに例外を記録します。エラー通知がない場合、トースト通知には例外のメッセージが表示されるため、レジ係が理解できる文にしてください。
+
+## 支払いフォームは維持する {#keep-the-form}
+
+`payment_fields()` はそのままにしてください。WCPOS 1.x は2つのフィルターを呼び出さないため、そのフォームを使ってゲートウェイを表示します。2.x では、デバイス上のアプリでフィールドを描画できない場合にのみ、[オンラインストアの購入手続きタブ](../pos/checkout/legacy-tab.mdx)にフォームが表示されます。同じゲートウェイプラグインを両方のバージョンで利用できます。
+
+## 問題が起きた場合 {#troubleshooting}
+
+<details>
+<summary>支払いタブにゲートウェイのタイルが表示されない</summary>
+
+- **WP Admin > POS > 設定 > レジ**で、POS用に有効にしてください。[レジで支払い方法を利用できるようにする](../settings/wp-admin/checkout.mdx#enabling-a-gateway)を参照してください。
+- WCPOS Proがない場合、有効にできるのは**現金**と**カード**だけです。
+- 店舗が送信する内容を確認してください。POSを利用できるユーザーとしてサインインし、`GET /wp-json/wcpos/v2/payment-methods`をリクエストします（アプリケーションパスワードも利用できます）。該当する支払い方法には、`capture`の下に`"mode": "gateway"`と、`fields`ブロックが表示されるはずです。
+
+</details>
+
+<details>
+<summary>タイルが「現在利用できません」の下にある</summary>
+
+その行をタップすると、ゲートウェイ名の下に理由が表示されます。
+
+- **アプリを更新してください**（ゲートウェイ名）: 店舗から、このデバイス上のアプリが読み取れるものより新しい形式のフィールドが送信されました。アプリを更新してください。それまでは、ゲートウェイは[オンラインストアの購入手続きタブ](../pos/checkout/legacy-tab.mdx)に表示されます。
+- **接続が必要**：フィールドを宣言するゲートウェイは店舗側で実行されるため、レジはオンラインである必要があります。
+- **注文全額を扱うため、一部の支払いを受け付けた後は利用できません**：注文にすでに支払いがあることを示します。フィールドを宣言するゲートウェイは、分割払いの一部には使えません。
+
+</details>
+
+<details>
+<summary>宣言したフィールドが表示されない</summary>
+
+`id`が空または重複している、`component`名が4種類のいずれでもない、`select`に選択肢がない、選択肢の`value`か`label`がテキストではない、あるいは`note`にテキストがない可能性があります。それぞれ店舗側の*WooCommerce > ステータス > ログ*に、ソース`woocommerce-pos`として記録されます。
+
+</details>
+
+<details>
+<summary>レジ係の画面でフィールドの下にエラーが表示される</summary>
+
+これは`validate_fields()`の通知です。決済は行われておらず、エラーコードも記録されません。[検証](#validation)を参照してください。
+
+</details>
+
+<details>
+<summary>レジ係がボタンを押した後にPAYMENT212が表示される</summary>
+
+`process_payment()`が`failure`を返した、例外をスローした、または別のサイトにリダイレクトしたことを示します。トースト通知にはエラー通知、通知を追加しなかった場合は例外のメッセージ、リダイレクトの場合はサイト名を含む文が表示されます。例外と外部サイトへのリダイレクトは、店舗のソース`woocommerce-pos`のログにも記録されます。例外の後は、スタッフがプロバイダーに確認してPOSでキャンセルするまで、試行が未完了のまま残ります。[PAYMENT212](../error-codes/PAYMENT212.mdx)と[`failure`を返すか、例外をスローするか](#failure-or-throw)を参照してください。
+
+</details>
+
+<details>
+<summary>送信またはキャンセル後にレジ係の画面にPAYMENT113が表示される</summary>
+
+店舗側では要求された処理が完了しています。保存できなかったのはレジ上の注文のコピーだけです。次の同期で追いつくため、操作を繰り返す必要はありません。[PAYMENT113](../error-codes/PAYMENT113.mdx)を参照してください。
+
+</details>
+
+## 必要なもの {#requirements}
+
+<RequirementsList>
+  <RequirementItem label="WCPOS">2.0以降。現金とカード以外のゲートウェイにはProが必要</RequirementItem>
+  <RequirementItem label="WooCommerce">次のクラスを継承するゲートウェイ： <code>WC_Payment_Gateway</code></RequirementItem>
+</RequirementsList>
+
+## 例と参考資料 {#resources}
+
+- **例：** [wcpos/email-invoice-gateway](https://github.com/wcpos/email-invoice-gateway)は、上記と同じように注記、メールアドレスフィールド、チェックボックスを宣言し、独自の`validate_fields()`を備えています。
+- **作成の出発点：** [ゲートウェイテンプレート](./gateway-template.mdx)。
+- **WooCommerce：** [WC_Payment_Gatewayリファレンス](https://woocommerce.github.io/code-reference/classes/WC-Payment-Gateway.html)。
+
+## 関連ドキュメント {#related-documentation}
+
+<LinkCards>
+  <LinkCard to="/developers/gateway-template" title="ゲートウェイテンプレート" description="1つのPHPファイルからPOS決済ゲートウェイを作成" />
+  <LinkCard to="/sell/take-payment/email-invoice" title="メール請求書" description="現在フィールド宣言に対応しているゲートウェイ" />
+  <LinkCard to="/sell/take-payment/payment-screen" title="支払いペイン" description="レジ係にフィールドを表示する場所" />
+</LinkCards>
