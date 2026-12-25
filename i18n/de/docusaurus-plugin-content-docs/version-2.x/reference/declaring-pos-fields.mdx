@@ -1,0 +1,283 @@
+---
+title: Checkout-Felder für Zahlungsgateways
+slug: /developers/gateway-checkout-fields
+sidebar_label: Checkout-Felder für Zahlungsgateways
+sidebar_position: 10
+description: "Für Gateway-Entwickler: Mit zwei Filtern zeigt der POS die Checkout-Felder Ihres Zahlungsgateways im Zahlungsbereich mit eigenen Bedienelementen an und führt anschließend process_payment() Ihres Zahlungsgateways mit den Eingaben des Kassierers aus."
+---
+
+import RequirementsList from '@site/src/components/RequirementsList';
+import RequirementItem from '@site/src/components/RequirementItem';
+import LinkCards from '@site/src/components/LinkCards';
+import LinkCard from '@site/src/components/LinkCard';
+
+Diese Seite richtet sich an Entwickler von WooCommerce-Zahlungsgateways. Zwei Filter teilen dem POS mit, welche Felder Ihr Zahlungsgateway benötigt. Der POS zeigt diese Felder dann mit eigenen Bedienelementen im [Zahlungsbereich](../pos/checkout/payment-methods.mdx) an, gibt Ihrem Zahlungsgateway eine eigene Kachel und führt dessen `validate_fields()` und `process_payment()` mit den Eingaben des Kassierers aus. Ihren Zahlungscode ändern Sie nicht.
+
+Sie entwickeln ein Zahlungsgateway von Grund auf? Beginnen Sie mit der [Gateway-Vorlage](./gateway-template.mdx). Das Zahlungsgateway, das diese Filter bereits nutzt, ist [Rechnung per E-Mail](../payment/gateways/email-invoice.mdx).
+
+:::info Pro-Funktion
+Ohne [WCPOS Pro](../getting-started/pro-license.mdx) bietet die Kasse nur Bargeld und Karte an. Ihr Zahlungsgateway benötigt daher Pro.
+:::
+
+Gehen Sie in dieser Reihenfolge vor:
+
+1. Melden Sie Ihr Zahlungsgateway an: Geben Sie im Filter [`wcpos_payment_method_capture_mode`](#capture-mode) den Wert `gateway` zurück.
+2. Deklarieren Sie seine Felder mit dem Filter [`wcpos_payment_method_fields`](#declare-the-fields): Wählen Sie aus den vier [Komponenten](#components) und legen Sie die Beschriftung [der Schaltfläche](#the-verb) fest.
+3. Behalten Sie `validate_fields()` und `process_payment()` bei. Der POS führt sie mit den Eingaben des Kassierers aus. Siehe [Validierung](#validation), [Wie der POS das Ergebnis verarbeitet](#outcome) und [`failure` zurückgeben oder eine Ausnahme auslösen?](#failure-or-throw)
+4. Aktivieren Sie das Zahlungsgateway für den POS unter **WP Admin > POS > Einstellungen > Kasse**. Siehe [Eine Zahlungsart an der Kasse anbieten](../settings/wp-admin/checkout.mdx#enabling-a-gateway).
+5. Probieren Sie es an der Kasse aus. Unter [So erscheinen Ihre Felder beim Bezahlen](#what-the-cashier-sees) erfahren Sie, was angezeigt werden sollte.
+
+Keine Kachel an der Kasse? Siehe [Wenn etwas schiefgeht](#troubleshooting).
+
+## So erscheinen Ihre Felder beim Bezahlen {#what-the-cashier-sees}
+
+Ohne diese Filter wird ein Drittanbieter-Gateway nur auf der [Registerkarte Online-Shop-Checkout](../pos/checkout/legacy-tab.mdx) angezeigt, und zwar als eigene WooCommerce-Zahlungsseite im POS. Mit den Filtern erhält es eine Kachel auf der Registerkarte **Zahlungen** neben **Bargeld** und **Karte**:
+
+1. Der Kassierer drückt auf **Kasse** und tippt auf die Kachel Ihres Zahlungsgateways.
+2. Ihre Felder erscheinen über dem Ziffernblock in der deklarierten Reihenfolge. Wo Sie eine Quelle angegeben haben, sind sie bereits ausgefüllt.
+3. Die Schaltfläche zeigt Ihre Beschriftung und den offenen Betrag, zum Beispiel **Rechnung senden · $45.00**. Ein Zahlungsgateway mit deklarierten Feldern verarbeitet immer den gesamten offenen Betrag, daher ist der Ziffernblock gesperrt.
+4. Solange nicht jedes Pflichtfeld einen Wert enthält, zeigt die Zeile unter dem Betrag **Eingeben** und die Feldbezeichnung an, auch bei einer Liste. Die Schaltfläche bleibt ausgegraut. Eine leere Liste zeigt **Auswählen** und ihre Bezeichnung innerhalb der Liste.
+5. Der Kassierer drückt die Schaltfläche. Der POS übermittelt die Werte per POST an Ihr Zahlungsgateway, das genauso wie beim Bezahlen im Onlineshop ausgeführt wird.
+
+Was als Nächstes passiert, hängt davon ab, was Ihr Zahlungsgateway mit der Bestellung gemacht hat: Sie wurde **bezahlt**, hat den vom Shop für Ihr Zahlungsgateway festgelegten Status erreicht oder wurde dem Kunden zur späteren Zahlung **gesendet**. Siehe [Wie der POS das Ergebnis verarbeitet](#outcome).
+
+## Die beiden Filter {#the-two-filters}
+
+Beide Filter erhalten das Gateway-Objekt als zweites Argument. Geben Sie bei jedem anderen Zahlungsgateway das erste Argument unverändert zurück.
+
+### Anmelden: den Erfassungsmodus auf `gateway` setzen {#capture-mode}
+
+```php
+add_filter( 'wcpos_payment_method_capture_mode', 'my_gateway_pos_mode', 10, 2 );
+
+function my_gateway_pos_mode( $mode, $gateway ) {
+	return 'my_gateway' === $gateway->id ? 'gateway' : $mode;
+}
+```
+
+### Die Felder deklarieren {#declare-the-fields}
+
+Geben Sie ein Array mit `schema` (immer `1`), einem `verb` für [die Schaltfläche](#the-verb) und Ihren `components` in der Reihenfolge zurück, in der sie dem Kassierer angezeigt werden sollen. Hier wird jede Komponente zunächst erstellt und anschließend in der gewünschten Reihenfolge aufgeführt.
+
+```php
+add_filter( 'wcpos_payment_method_fields', 'my_gateway_pos_fields', 10, 2 );
+
+function my_gateway_pos_fields( $fields, $gateway ) {
+	if ( 'my_gateway' !== $gateway->id ) {
+		return $fields;
+	}
+
+	$note = array(
+		'component' => 'note',
+		'text'      => __( 'The customer gets an email with a link to pay.', 'my-gateway' ),
+	);
+
+	$email = array(
+		'component' => 'field',
+		'id'        => 'my_gateway_email',
+		'input'     => 'email',
+		'label'     => __( 'Email address', 'my-gateway' ),
+		'required'  => true,
+		'default'   => '',
+		'prefill'   => 'order.billing.email',
+	);
+
+	$save_email = array(
+		'component' => 'checkbox',
+		'id'        => 'my_gateway_save_email',
+		'label'     => __( 'Save email to billing address', 'my-gateway' ),
+		'default'   => false,
+	);
+
+	return array(
+		'schema'     => 1,
+		'verb'       => array(
+			'kind'  => 'send',
+			'label' => __( 'Send invoice', 'my-gateway' ),
+		),
+		'components' => array( $note, $email, $save_email ),
+	);
+}
+```
+
+Der POS übermittelt jeden Wert unter der `id` seiner Komponente per POST, so wie ein Browser Ihr Checkout-Formular übermittelt. `validate_fields()` und `process_payment()` lesen `$_POST` wie bisher. Ein aktiviertes Kontrollkästchen kommt als `'1'` an. Ein nicht aktiviertes wird nicht übermittelt.
+
+## Komponenten {#components}
+
+Der POS zeigt eine Komponente pro Zeile in der deklarierten Reihenfolge an. Es gibt keine Spalten, keine Gruppen und keine Felder, die abhängig vom Wert eines anderen Feldes ein- oder ausgeblendet werden.
+
+### `field` {#component-field}
+
+- **Schlüssel:** `id`, `label`, `input` (`text`, `email`, `tel` oder `number`), `required`, `default`, `prefill`
+- **Der Kassierer sieht:** ein Textfeld mit der passenden Tastatur
+- **Ihr Zahlungsgateway erhält:** den eingegebenen Text
+
+### `checkbox` {#component-checkbox}
+
+- **Schlüssel:** `id`, `label`, `default` (`true` oder `false`)
+- **Der Kassierer sieht:** ein Kontrollkästchen mit seiner Beschriftung
+- **Ihr Zahlungsgateway erhält:** `'1'`, wenn es aktiviert ist, andernfalls nichts
+
+### `select` {#component-select}
+
+- **Schlüssel:** `id`, `label`, `required`, `default`, `options`: eine Liste von Paaren aus `value` und `label`
+- **Der Kassierer sieht:** eine Auswahlliste
+- **Ihr Zahlungsgateway erhält:** den `value` der ausgewählten Option
+
+### `note` {#component-note}
+
+- **Schlüssel:** `text`
+- **Der Kassierer sieht:** eine dezent dargestellte Textzeile
+- **Ihr Zahlungsgateway erhält:** nichts
+
+<details>
+<summary>Die Regeln, die der Shop auf Ihren Block anwendet</summary>
+
+- **`id`** ist der `$_POST`-Schlüssel Ihres Zahlungsgateways. Verwenden Sie dieselben Schlüssel wie in Ihrem `payment_fields()`-Formular, damit beide Wege dieselben Werte lesen.
+- **Text** — `label`, `text` und Optionsbezeichnungen sind Ihre eigenen Formulierungen und werden wie der Titel Ihres Zahlungsgateways übersetzt. Der Shop bereinigt sie zu reinem Text, sodass keine HTML-Tags angezeigt werden.
+- **`prefill`** gibt an, woher ein `field` seinen Anfangswert erhält: `order.billing.email` oder `order.billing.phone` aus der Rechnungsadresse der Bestellung. Ist dieser Wert leer, beginnt das Feld mit seinem `default`.
+- **`required`** gilt für `field` und `select`. Ein Kontrollkästchen ist nie ein Pflichtfeld.
+- **`input`** wird zu `text`, wenn der Wert keiner der vier zulässigen Werte ist.
+- **Ein Standardwert für `select`**, der keiner der Optionen entspricht, wird verworfen, sodass die Liste leer beginnt.
+- **Übersprungen und protokolliert** — der Shop lässt eine Komponente weg und schreibt unter *WooCommerce > Status > Protokolle* einen Eintrag mit der Quelle `woocommerce-pos`, wenn:
+  - ihr `component`-Name keiner der vier zulässigen Namen ist
+  - ein `field`, `checkbox` oder `select` eine leere oder bereits verwendete `id` hat
+  - ein `select` keine Optionen hat oder bei einer Option `value` oder `label` kein Text ist
+  - eine `note` leeren Text enthält. Wenn Ihre Notiz die Beschreibung Ihres Zahlungsgateways anzeigt, lassen Sie die Notiz weg, wenn die Beschreibung leer ist.
+- **`schema`** ist `1`. Der Shop sendet immer Schema 1 an den POS, unabhängig von Ihrer Rückgabe.
+
+</details>
+
+## Die Schaltfläche {#the-verb}
+
+`verb.label` enthält Ihre Beschriftung für die Schaltfläche. Diese zeigt Ihre Beschriftung, einen Punkt und den Betrag, etwa **Rechnung senden · $45.00**. Lassen Sie die Beschriftung weg, verwendet der POS den Titel Ihres Zahlungsgateways.
+
+`verb.kind` ist `take` oder `send`. Wenn Sie es weglassen, gilt `take`. Wählen Sie den Wert danach, was Ihr Zahlungsgateway normalerweise tut. Derzeit ändert dieser Wert die Schaltfläche nicht und bestimmt auch nie das Ergebnis: Dafür ist entscheidend, was `process_payment()` mit der Bestellung macht.
+
+## Validierung {#validation}
+
+Vor dem Senden prüft der POS nur, ob jedes erforderliche `field` und `select` einen Wert enthält. Prüfen Sie alles Weitere in `validate_fields()` und fügen Sie bei einem falschen Wert eine Fehlermeldung hinzu. Um die Meldung unter einem bestimmten Feld anzuzeigen, übergeben Sie dessen `id` zusammen mit der Meldung:
+
+<details>
+<summary>Beispiel: validate_fields() mit einer feldbezogenen Meldung</summary>
+
+```php
+public function validate_fields() {
+	$field = array( 'id' => 'my_gateway_email' );
+	if ( ! is_email( wp_unslash( $_POST['my_gateway_email'] ?? '' ) ) ) {
+		wc_add_notice( __( 'Please enter a valid email address.', 'my-gateway' ), 'error', $field );
+		return false;
+	}
+	return true;
+}
+```
+
+</details>
+
+Eine Meldung ohne `id` oder mit einer nicht deklarierten `id` wird unter allen Feldern angezeigt. Wenn Sie `false` ohne Meldung zurückgeben, erscheint *Die Zahlungsart hat die eingegebenen Angaben abgelehnt.* In jedem Fall wurde kein Geld eingezogen und es wird kein Fehlercode angezeigt: Der Kassierer korrigiert die Eingabe und drückt die Schaltfläche erneut.
+
+## Wie der POS das Ergebnis verarbeitet {#outcome}
+
+Nachdem `process_payment()` zurückgekehrt ist, liest der POS an der Bestellung ab, was passiert ist:
+
+- **Bezahlt** — Ihr Zahlungsgateway hat `payment_complete()` aufgerufen oder einen Status gesetzt, den WooCommerce als bezahlt wertet. Der POS erfasst eine Zahlung über die Bestellsumme und schließt den Verkauf mit Beleg ab, wie bei jeder anderen Zahlungsart.
+- **Mit dem Status Ihres Zahlungsgateways abgeschlossen** — Ihr Zahlungsgateway hat `success` zurückgegeben und die Bestellung unbezahlt auf dem **Bestellstatus** belassen, den der Shop in seinen POS-Checkout-Einstellungen für Ihr Zahlungsgateway ausgewählt hat. Der Verkauf wird an der Kasse mit einer Bestellnotiz abgeschlossen. Siehe [Wie die Kasse den Status behandelt](../settings/wp-admin/checkout.mdx#order-status-at-the-till).
+- **Gesendet** — Ihr Zahlungsgateway hat `success` zurückgegeben und die Bestellung unbezahlt in einem anderen Status belassen, etwa **Zahlung ausstehend**, nachdem eine Rechnung per E-Mail versendet wurde. Der Checkout wechselt zum Bildschirm **Rechnung gesendet**, mit **an** und der vom Kassierer eingegebenen Adresse sowie dem **fälligen** Betrag. Der Verkauf verlässt die Kasse und die Bestellung wartet auf dem Bildschirm [Bestellungen](../orders/index.mdx) auf den Kunden. Dort kann der Kassierer **Erneut senden** oder **Rechnung stornieren** wählen. Siehe [Nach dem Senden](../payment/gateways/email-invoice.mdx#invoice-sent).
+- **Abgelehnt** — `process_payment()` hat `failure` zurückgegeben oder versucht, den Kassierer auf eine andere Website weiterzuleiten. Der POS protokolliert [PAYMENT212](../error-codes/PAYMENT212.mdx) und zeigt eine kurze Benachrichtigung: bei einem Fehler Ihre Fehlermeldung, bei einer Weiterleitung eine Zeile mit dem Namen der Website. Der POS erfasst keine Zahlung und setzt die Bestellung auf ihre vorherige Zahlungsart zurück.
+- **Ausnahme ausgelöst** — der POS zeigt PAYMENT212 auf dieselbe Weise an, aber der Shop kann nicht feststellen, ob Geld geflossen ist. Prüfen Sie vor einem erneuten Versuch beim Zahlungsanbieter, ob Geld eingezogen wurde: Der Shop lässt den Versuch offen und fügt eine Bestellnotiz hinzu, die das Personal auffordert, dies zu prüfen und den Versuch anschließend im POS abzubrechen.
+
+Eine Weiterleitung auf eine Seite Ihres eigenen Shops gilt als Erfolg. Sie können daher `get_return_url( $order )` zurückgeben.
+
+<details>
+<summary>Mehr zu gesendeten Bestellungen: Adresse, Erneut senden, Rechnung stornieren</summary>
+
+- **Die Adresse** auf dem Versandbestätigungsbildschirm und in der Bestellung ist der Wert Ihres ersten `email`- oder `tel`-Feldes.
+- **Ihr Bestellstatus bleibt bestehen.** Während die Bestellung auf den Kunden wartet, setzt der POS sie nicht auf seinen eigenen offenen Status zurück. Eine Zahlung auf die Bestellung, die Zahlung des Kunden über Ihren Link, das Stornieren oder Rückerstatten der Bestellung oder **Rechnung stornieren** beendet den Wartezustand.
+- **Erneut senden** öffnet die Bestellung an der Kasse mit ausgewähltem Zahlungsgateway. Ihr erstes `email`- oder `tel`-Feld erhält seinen Anfangswert wie üblich aus seiner `prefill`-Quelle. Bleibt es dadurch leer, enthält es die letzte Adresse. Beim Drücken Ihrer Schaltfläche wird `process_payment()` erneut ausgeführt.
+- **Rechnung stornieren** wird vom Shop ausgeführt, nicht von Ihrem Zahlungsgateway: Die Bestellung wird mit einer Bestellnotiz auf **POS offen** zurückgesetzt. Sie müssen dies nicht selbst behandeln.
+
+</details>
+
+Rückerstattungen laufen über `process_refund()` Ihres Zahlungsgateways, wenn es `supports( 'refunds' )` deklariert. Andernfalls wird eine Rückerstattung erfasst und das Geld manuell zurückgegeben.
+
+### `failure` zurückgeben oder eine Ausnahme auslösen? {#failure-or-throw}
+
+In beiden Fällen sieht der Kassierer PAYMENT212. Der Fehlercode allein sagt daher nicht aus, ob Geld geflossen ist. Ihre Entscheidung bestimmt, was als Nächstes passiert:
+
+- **Geben Sie `failure` zurück**, zusammen mit einer Fehlermeldung, aber nur, wenn Sie wissen, dass kein Geld geflossen ist, etwa weil der Anbieter die Karte abgelehnt hat oder Sie die Belastung gar nicht angefordert haben. Der POS behandelt die Bestellung als unbezahlt, und der Kassierer kann die Belastung erneut versuchen.
+- **Lassen Sie die Ausnahme durch**, wenn die Belastung angefordert wurde und Sie nicht feststellen können, was passiert ist. Der Versuch bleibt zur Prüfung beim Anbieter offen, wie oben unter **Ausnahme ausgelöst** beschrieben. Der Shop protokolliert die Ausnahme mit der Quelle `woocommerce-pos`. Ohne Fehlermeldung zeigt die kurze Benachrichtigung die Meldung der Ausnahme an. Formulieren Sie diese daher so, dass ein Kassierer sie versteht.
+
+## Ihr Zahlungsformular beibehalten {#keep-the-form}
+
+Lassen Sie `payment_fields()` unverändert. WCPOS 1.x ruft die beiden Filter nie auf und zeigt Ihr Gateway daher mit diesem Formular an. In 2.x wird das Formular auf der [Registerkarte Online-Shop-Checkout](../pos/checkout/legacy-tab.mdx) nur angezeigt, wenn die App auf dem Gerät Ihre Felder nicht darstellen kann. Dasselbe Gateway-Plugin funktioniert mit beiden Versionen.
+
+## Wenn etwas schiefgeht {#troubleshooting}
+
+<details>
+<summary>Mein Zahlungsgateway hat keine Kachel auf dem Tab Zahlungen</summary>
+
+- Aktivieren Sie es für den POS unter **WP Admin > POS > Einstellungen > Kasse**. Siehe [Eine Zahlungsart an der Kasse anbieten](../settings/wp-admin/checkout.mdx#enabling-a-gateway).
+- Ohne WCPOS Pro lassen sich nur **Bargeld** und **Karte** aktivieren.
+- Prüfen Sie, was der Shop sendet: Rufen Sie `GET /wp-json/wcpos/v2/payment-methods` als angemeldeter Benutzer mit POS-Zugriff auf (ein Anwendungspasswort funktioniert). Ihre Zahlungsart sollte unter `capture` den Eintrag `"mode": "gateway"` sowie einen `fields`-Block enthalten.
+
+</details>
+
+<details>
+<summary>Die Kachel steht unter „derzeit nicht verfügbar“</summary>
+
+Tippen Sie auf die Zeile, um den Grund unter dem Namen Ihres Zahlungsgateways zu sehen:
+
+- **Aktualisieren Sie die App, um** den Namen Ihres Gateways zu verwenden: Die Filiale hat ein Felderformat gesendet, das neuer ist als das von der App auf diesem Gerät unterstützte Format. Aktualisieren Sie die App. Bis dahin wird das Gateway auf der [Registerkarte Online-Shop-Checkout](../pos/checkout/legacy-tab.mdx) angezeigt.
+- **Verbindung erforderlich**: Ein Zahlungsgateway mit deklarierten Feldern wird auf Ihrem Shop ausgeführt. Die Kasse muss daher online sein.
+- **Verarbeitet die gesamte Bestellung, daher nicht verfügbar, sobald eine Zahlung erfasst wurde**: Die Bestellung enthält bereits eine Zahlung. Ein Zahlungsgateway mit deklarierten Feldern kann nicht Teil einer aufgeteilten Zahlung sein.
+
+</details>
+
+<details>
+<summary>Ein von mir deklariertes Feld erscheint nicht</summary>
+
+Seine `id` ist leer oder doppelt vergeben, sein `component`-Name ist keiner der vier zulässigen Namen, ein `select` hat keine Optionen oder eine Option, deren `value` oder `label` kein Text ist, oder eine `note` hat keinen Text. Jeder dieser Fälle wird im Shop unter *WooCommerce > Status > Protokolle* mit der Quelle `woocommerce-pos` protokolliert.
+
+</details>
+
+<details>
+<summary>Der Kassierer sieht einen Fehler unter einem Feld</summary>
+
+Das ist Ihre Meldung aus `validate_fields()`. Es wurde kein Geld eingezogen und kein Fehlercode protokolliert. Siehe [Validierung](#validation).
+
+</details>
+
+<details>
+<summary>Der Kassierer sieht PAYMENT212 nach dem Drücken der Schaltfläche</summary>
+
+Ihr `process_payment()` hat `failure` zurückgegeben, eine Ausnahme ausgelöst oder auf eine andere Website weitergeleitet. Die kurze Benachrichtigung zeigt Ihre Fehlermeldung, die Meldung der Ausnahme, falls Sie keine eigene Meldung hinzugefügt haben, oder bei einer Weiterleitung eine Zeile mit dem Namen der Website. Ausnahmen und Weiterleitungen auf andere Websites stehen auch im Shop-Protokoll mit der Quelle `woocommerce-pos`. Nach einer Ausnahme bleibt der Versuch offen, bis das Personal ihn beim Anbieter geprüft und im POS abgebrochen hat. Siehe [PAYMENT212](../error-codes/PAYMENT212.mdx) und [`failure` zurückgeben oder eine Ausnahme auslösen?](#failure-or-throw)
+
+</details>
+
+<details>
+<summary>Der Kassierer sieht PAYMENT113 nach dem Senden oder Stornieren</summary>
+
+Der Shop hat die angeforderte Aktion ausgeführt; nur die lokale Kopie der Bestellung an der Kasse wurde nicht gespeichert. Sie wird bei der nächsten Synchronisierung aktualisiert. Es muss nichts wiederholt werden. Siehe [PAYMENT113](../error-codes/PAYMENT113.mdx).
+
+</details>
+
+## Was Sie benötigen {#requirements}
+
+<RequirementsList>
+  <RequirementItem label="WCPOS">2.0 oder neuer; Pro für andere Zahlungsgateways als Bargeld und Karte</RequirementItem>
+  <RequirementItem label="WooCommerce">Ein Zahlungsgateway auf Basis von <code>WC_Payment_Gateway</code></RequirementItem>
+</RequirementsList>
+
+## Beispiele und Ressourcen {#resources}
+
+- **Beispiel:** [wcpos/email-invoice-gateway](https://github.com/wcpos/email-invoice-gateway) deklariert wie oben eine Notiz, ein E-Mail-Feld und ein Kontrollkästchen, mit einer eigenen `validate_fields()`-Methode.
+- **Ausgangspunkt:** die [Gateway-Vorlage](./gateway-template.mdx).
+- **WooCommerce:** die [Referenz zu WC_Payment_Gateway](https://woocommerce.github.io/code-reference/classes/WC-Payment-Gateway.html).
+
+## Weiterführende Dokumentation {#related-documentation}
+
+<LinkCards>
+  <LinkCard to="/developers/gateway-template" title="Gateway-Vorlage" description="Ein POS-Zahlungsgateway aus einer einzigen PHP-Datei erstellen" />
+  <LinkCard to="/sell/take-payment/email-invoice" title="Rechnung per E-Mail" description="Das Zahlungsgateway, das seine Felder bereits deklariert" />
+  <LinkCard to="/sell/take-payment/payment-screen" title="Der Zahlungsbereich" description="Wo der Kassierer Ihre Felder sieht" />
+</LinkCards>

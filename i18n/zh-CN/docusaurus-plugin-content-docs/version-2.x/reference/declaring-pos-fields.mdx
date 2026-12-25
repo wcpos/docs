@@ -1,0 +1,283 @@
+---
+title: 网关结账字段
+slug: /developers/gateway-checkout-fields
+sidebar_label: 网关结账字段
+sidebar_position: 10
+description: "面向网关开发者：通过两个过滤器，让 POS 在收款面板上使用自身控件显示网关的结账字段，再将收银员输入的内容交给网关的 process_payment() 执行。"
+---
+
+import RequirementsList from '@site/src/components/RequirementsList';
+import RequirementItem from '@site/src/components/RequirementItem';
+import LinkCards from '@site/src/components/LinkCards';
+import LinkCard from '@site/src/components/LinkCard';
+
+本页面向 WooCommerce 付款网关开发者。两个过滤器用于告诉 POS 您的网关需要哪些字段。POS 随后会在[收款面板](../pos/checkout/payment-methods.mdx)上用自身控件显示这些字段，为网关提供独立卡片，并将收银员输入的内容交给网关的 `validate_fields()` 和 `process_payment()` 执行。您无需更改付款代码。
+
+要从零开始构建网关？请从[网关模板](./gateway-template.mdx)开始。目前使用这些过滤器的网关是[电子邮件发票](../payment/gateways/email-invoice.mdx)。
+
+:::info Pro 功能
+未使用 [WCPOS Pro](../getting-started/pro-license.mdx) 时，收银设备只提供现金和银行卡，因此您的网关需要 Pro。
+:::
+
+请按以下顺序操作：
+
+1. 让网关启用此功能：在 [`wcpos_payment_method_capture_mode`](#capture-mode) 过滤器中返回 `gateway`。
+2. 通过 [`wcpos_payment_method_fields`](#declare-the-fields) 过滤器声明字段：从四种[组件](#components)中选择，并设置[按钮](#the-verb)上的文字。
+3. 保留您的 `validate_fields()` 和 `process_payment()`。POS 会使用收银员输入的内容运行它们。参阅[验证](#validation)、[POS 如何处理结果](#outcome)和[返回 `failure` 还是抛出异常？](#failure-or-throw)
+4. 在 **WP Admin > POS > 设置 > 收银台**中为 POS 启用该网关。参阅[在收银设备上提供付款方式](../settings/wp-admin/checkout.mdx#enabling-a-gateway)。
+5. 在收银设备上试用。[字段如何在结账时显示](#what-the-cashier-sees)介绍了预期界面。
+
+收银设备上没有卡片？参阅[出现问题时](#troubleshooting)。
+
+## 字段如何在结账时显示 {#what-the-cashier-sees}
+
+没有这些筛选器时，第三方网关只会显示在[网店结账选项卡](../pos/checkout/legacy-tab.mdx)中，作为 POS 内嵌的 WooCommerce 支付页面。使用这些筛选器后，网关会在 **付款** 选项卡上显示一个磁贴，与 **现金** 和 **银行卡** 并列：
+
+1. 收银员按下**结账**，然后点按您的网关卡片。
+2. 字段会按声明顺序显示在数字键盘上方；已指定数据来源的字段会预先填入相应内容。
+3. 按钮显示您设置的文字和待付余额，例如**发送发票 · $45.00**。声明了字段的网关始终收取全部待付余额，因此数字键盘处于锁定状态。
+4. 在每个必填字段都有值之前，金额下方会显示**请输入**和字段标签，列表字段也一样，按钮则保持灰色不可用。未选择值的列表会在内部显示**请选择**及其标签。
+5. 收银员按下按钮。POS 将各字段值提交给网关，网关随后按与网站结账相同的方式运行。
+
+接下来会发生什么，取决于网关对订单所做的处理：订单已**付款**、达到店铺为网关设置的状态，或已**发送**给客户以便稍后付款。参阅[POS 如何处理结果](#outcome)。
+
+## 两个过滤器 {#the-two-filters}
+
+两个过滤器的第二个参数都是网关对象。如果不是您的网关，请原样返回第一个参数。
+
+### 启用：将收款模式设为 `gateway` {#capture-mode}
+
+```php
+add_filter( 'wcpos_payment_method_capture_mode', 'my_gateway_pos_mode', 10, 2 );
+
+function my_gateway_pos_mode( $mode, $gateway ) {
+	return 'my_gateway' === $gateway->id ? 'gateway' : $mode;
+}
+```
+
+### 声明字段 {#declare-the-fields}
+
+返回一个数组，包含 `schema`（始终为 `1`）、用于[按钮](#the-verb)的 `verb`，以及按收银员应看到的顺序排列的 `components`。此处先分别构建各组件，再按顺序列出。
+
+```php
+add_filter( 'wcpos_payment_method_fields', 'my_gateway_pos_fields', 10, 2 );
+
+function my_gateway_pos_fields( $fields, $gateway ) {
+	if ( 'my_gateway' !== $gateway->id ) {
+		return $fields;
+	}
+
+	$note = array(
+		'component' => 'note',
+		'text'      => __( 'The customer gets an email with a link to pay.', 'my-gateway' ),
+	);
+
+	$email = array(
+		'component' => 'field',
+		'id'        => 'my_gateway_email',
+		'input'     => 'email',
+		'label'     => __( 'Email address', 'my-gateway' ),
+		'required'  => true,
+		'default'   => '',
+		'prefill'   => 'order.billing.email',
+	);
+
+	$save_email = array(
+		'component' => 'checkbox',
+		'id'        => 'my_gateway_save_email',
+		'label'     => __( 'Save email to billing address', 'my-gateway' ),
+		'default'   => false,
+	);
+
+	return array(
+		'schema'     => 1,
+		'verb'       => array(
+			'kind'  => 'send',
+			'label' => __( 'Send invoice', 'my-gateway' ),
+		),
+		'components' => array( $note, $email, $save_email ),
+	);
+}
+```
+
+POS 以各组件的 `id` 为键提交对应值，方式与浏览器提交结账表单相同。您的 `validate_fields()` 和 `process_payment()` 仍按现有方式读取 `$_POST`。勾选的复选框以 `'1'` 传入，未勾选的复选框则不提交。
+
+## 组件 {#components}
+
+POS 按声明顺序显示组件，每个组件占一行。不支持分栏、分组，也不支持根据其他字段的值显示或隐藏字段。
+
+### `field` {#component-field}
+
+- **键：** `id`、`label`、`input`（`text`、`email`、`tel` 或 `number`）、`required`、`default`、`prefill`
+- **收银员看到：** 文本框及相应类型的键盘
+- **网关收到：** 输入的文本
+
+### `checkbox` {#component-checkbox}
+
+- **键：** `id`、`label`、`default`（`true` 或 `false`）
+- **收银员看到：** 复选框及其标签
+- **网关收到：** 勾选时收到 `'1'`，未勾选时不收到任何值
+
+### `select` {#component-select}
+
+- **键：** `id`、`label`、`required`、`default`、`options`：由 `value` 和 `label` 对组成的列表
+- **收银员看到：** 可供选择的列表
+- **网关收到：** 所选选项的 `value`
+
+### `note` {#component-note}
+
+- **键：** `text`
+- **收银员看到：** 一行淡色提示文字
+- **网关收到：** 无
+
+<details>
+<summary>店铺对字段块应用的规则</summary>
+
+- **`id`** 是网关的 `$_POST` 键。请使用与 `payment_fields()` 表单相同的键，这样两种方式读取的值就相同。
+- **文本**——`label`、`text` 和选项标签由您自行编写，像网关标题一样翻译。店铺会将它们处理为纯文本，因此不会显示 HTML 标签。
+- **`prefill`** 指定 `field` 的初始值来源：订单账单地址中的 `order.billing.email` 或 `order.billing.phone`。该值为空时，字段以 `default` 为初始值。
+- **`required`** 适用于 `field` 和 `select`。复选框不会设为必填。
+- 如果 **`input`** 不是四种值之一，就会变为 `text`。
+- **`select` 的默认值**如果不在选项中，就会被舍弃，因此列表初始为空。
+- **跳过并记录日志**——发生以下情况时，店铺会略去组件，并在 *WooCommerce > 状态 > 日志*下写入一条日志，来源为 `woocommerce-pos`：
+  - `component` 名称不是四种组件之一
+  - `field`、`checkbox` 或 `select` 的 `id` 为空或已被使用
+  - `select` 没有选项，或某个选项的 `value` 或 `label` 不是文本
+  - `note` 的文本为空。如果备注显示的是网关描述，请在描述为空时省略该备注。
+- **`schema`** 为 `1`。无论您返回什么，店铺始终向 POS 发送 schema 1。
+
+</details>
+
+## 按钮 {#the-verb}
+
+`verb.label` 是您为按钮设置的文字。按钮依次显示该文字、一个间隔点和金额，例如**发送发票 · $45.00**。如果省略标签，POS 会使用网关标题。
+
+`verb.kind` 为 `take` 或 `send`。省略时为 `take`。请根据网关通常执行的操作设置。目前按钮不会因此改变，它也从不决定处理结果：结果取决于 `process_payment()` 对订单所做的操作。
+
+## 验证 {#validation}
+
+发送前，POS 只检查每个必填的 `field` 和 `select` 是否有值。其他检查都应在 `validate_fields()` 中完成，并在值有误时添加错误提示。要在某个字段下方显示消息，请随提示一起传入该字段的 `id`：
+
+<details>
+<summary>示例：在 validate_fields() 中提供字段级提示</summary>
+
+```php
+public function validate_fields() {
+	$field = array( 'id' => 'my_gateway_email' );
+	if ( ! is_email( wp_unslash( $_POST['my_gateway_email'] ?? '' ) ) ) {
+		wc_add_notice( __( 'Please enter a valid email address.', 'my-gateway' ), 'error', $field );
+		return false;
+	}
+	return true;
+}
+```
+
+</details>
+
+没有 `id`，或指定了未声明的 `id` 的提示，会显示在所有字段下方。返回 `false` 却未提供提示时，会显示*付款方式拒绝了输入的信息。* 无论哪种情况，都不会收款，也不会显示错误代码：收银员修正输入后，再次按下按钮即可。
+
+## POS 如何处理结果 {#outcome}
+
+`process_payment()` 返回后，POS 会从订单读取处理结果：
+
+- **已付款**——网关调用了 `payment_complete()`，或将订单设为 WooCommerce 视为已付款的状态。POS 会按订单总额记录一笔付款，完成销售并提供收据，与其他付款方式一样。
+- **按网关状态结束**——网关返回了 `success`，订单仍未付款，且处于店铺在 POS 收银台设置中为该网关选择的**订单状态**。销售会在收银设备上结束，并添加订单备注。参阅[收银设备如何处理该状态](../settings/wp-admin/checkout.mdx#order-status-at-the-till)。
+- **已发送**——网关返回了 `success`，订单仍未付款，且处于其他状态，例如已通过电子邮件发送发票、状态为**待付款**。结账界面会变为**发票已发送**界面，显示**收件人**、收银员输入的地址以及**应付**金额。销售会从收银设备的当前交易中移出，订单在[订单](../orders/index.mdx)界面等待客户付款；收银员可在该界面**重新发送**或**取消发票**。参阅[发送后](../payment/gateways/email-invoice.mdx#invoice-sent)。
+- **已拒绝**——`process_payment()` 返回了 `failure`，或尝试将收银员跳转到其他网站。POS 会记录 [PAYMENT212](../error-codes/PAYMENT212.mdx) 并显示浮动提示：失败时显示您的错误提示，跳转时显示注明目标网站的文字。POS 不会记录付款，订单会恢复为之前的付款方式。
+- **抛出异常**——POS 同样显示 PAYMENT212，但店铺无法确定资金是否已扣取。再次尝试之前，请先向支付服务商核实是否已扣款：店铺会让本次付款尝试保持未结束状态，并添加订单备注，要求员工核实后在 POS 中取消本次尝试。
+
+跳转到店铺自身的页面会视为成功，因此可以返回 `get_return_url( $order )`。
+
+<details>
+<summary>已发送订单的更多说明：地址、重新发送、取消发票</summary>
+
+- 已发送界面和订单上的**地址**取自第一个 `email` 或 `tel` 字段的值。
+- **保留您设置的订单状态。** 订单等待客户付款期间，POS 不会将其改回自身的未结状态。对订单收取任何付款、客户通过链接付款、取消订单、为订单退款，或执行**取消发票**，都会结束等待。
+- **重新发送**会在收银设备上打开订单，并选中您的网关。第一个 `email` 或 `tel` 字段照常从 `prefill` 来源获取初始值；如果获取后仍为空，则使用上次的地址。按下按钮会再次运行 `process_payment()`。
+- **取消发票**由店铺处理，而非由网关处理：订单恢复为 **POS 未结**状态，并添加订单备注。您无需处理此操作。
+
+</details>
+
+网关声明支持 `supports( 'refunds' )` 时，退款会通过网关的 `process_refund()` 处理。否则，只记录退款，款项需手动退还。
+
+### 返回 `failure` 还是抛出异常？ {#failure-or-throw}
+
+两种情况都会向收银员显示 PAYMENT212，因此仅凭错误代码无法判断是否已扣款。您的选择决定接下来如何处理：
+
+- 仅在确认没有发生资金转移时，才**返回 `failure`** 并提供错误提示，例如支付服务商拒绝了银行卡，或您根本没有发出扣款请求。POS 会将订单视为未付款，收银员可以再次收款。
+- 已发出扣款请求但无法确定结果时，请**让异常继续抛出**。本次尝试会保持未结束状态，以便向支付服务商核实，如上文**抛出异常**所述。店铺会将异常写入日志，来源为 `woocommerce-pos`。没有错误提示时，浮动提示会显示异常消息，因此请编写收银员能理解的消息。
+
+## 保留付款表单 {#keep-the-form}
+
+保留原样的 `payment_fields()`。WCPOS 1.x 不会调用这两个筛选器，因此会通过该表单显示网关。在 2.x 中，只有当设备上的应用无法绘制您的字段时，[网店结账选项卡](../pos/checkout/legacy-tab.mdx)才会显示该表单。同一个网关插件可兼容两个版本。
+
+## 出现问题时 {#troubleshooting}
+
+<details>
+<summary>付款选项卡上没有我的网关卡片</summary>
+
+- 在 **WP Admin > POS > 设置 > 收银台**中为 POS 启用它。参阅[在收银设备上提供付款方式](../settings/wp-admin/checkout.mdx#enabling-a-gateway)。
+- 未使用 WCPOS Pro 时，只能启用**现金**和**银行卡**。
+- 检查店铺发送的内容：以有权使用 POS 的用户身份登录后，请求 `GET /wp-json/wcpos/v2/payment-methods`（也可使用应用程序密码）。您的付款方式应在 `capture` 下显示 `"mode": "gateway"`，并包含一个 `fields` 块。
+
+</details>
+
+<details>
+<summary>卡片出现在“目前不可用”下方</summary>
+
+点按该行，即可在网关名称下方查看原因：
+
+- **更新应用以使用**，后面跟着您的网关名称：店铺发送的字段格式比此设备上的应用能够读取的格式更新。请更新应用。在此期间，网关会显示在[网店结账选项卡](../pos/checkout/legacy-tab.mdx)中。
+- **需要网络连接**：声明了字段的网关在店铺端运行，因此收银设备必须在线。
+- **收取整笔订单款项，已有付款后不可使用**：订单已有付款记录。声明了字段的网关不能用于拆分付款中的一部分。
+
+</details>
+
+<details>
+<summary>我声明的某个字段没有显示</summary>
+
+可能是 `id` 为空或重复使用，`component` 名称不属于四种组件之一，`select` 没有选项或某个选项的 `value` 或 `label` 不是文本，或 `note` 没有文本。每种情况都会记录在店铺的 *WooCommerce > 状态 > 日志*中，来源为 `woocommerce-pos`。
+
+</details>
+
+<details>
+<summary>收银员在字段下方看到错误</summary>
+
+这是您的 `validate_fields()` 提示。此时没有收款，也不会记录错误代码。参阅[验证](#validation)。
+
+</details>
+
+<details>
+<summary>收银员按下按钮后看到 PAYMENT212</summary>
+
+您的 `process_payment()` 返回了 `failure`、抛出了异常，或跳转到了其他网站。浮动提示会显示您的错误提示；未添加提示时显示异常消息；发生跳转时则显示注明目标网站的文字。异常和站外跳转也会写入店铺日志，来源为 `woocommerce-pos`。发生异常后，本次尝试会保持未结束状态，直到员工向支付服务商核实并在 POS 中取消它。参阅 [PAYMENT212](../error-codes/PAYMENT212.mdx) 和[返回 `failure` 还是抛出异常？](#failure-or-throw)
+
+</details>
+
+<details>
+<summary>收银员在发送或取消后看到 PAYMENT113</summary>
+
+店铺已完成请求的操作，只是收银设备上的订单副本未能保存。它会在下次同步时更新，无需重复任何操作。参阅 [PAYMENT113](../error-codes/PAYMENT113.mdx)。
+
+</details>
+
+## 所需条件 {#requirements}
+
+<RequirementsList>
+  <RequirementItem label="WCPOS">2.0 或更高版本；现金和银行卡以外的网关需要 Pro</RequirementItem>
+  <RequirementItem label="WooCommerce">网关需继承 <code>WC_Payment_Gateway</code></RequirementItem>
+</RequirementsList>
+
+## 示例和资源 {#resources}
+
+- **示例：** [wcpos/email-invoice-gateway](https://github.com/wcpos/email-invoice-gateway) 与上例一样，声明了一条备注、一个电子邮件字段和一个复选框，并实现了自己的 `validate_fields()`。
+- **起点：** [网关模板](./gateway-template.mdx)。
+- **WooCommerce：** [WC_Payment_Gateway 参考文档](https://woocommerce.github.io/code-reference/classes/WC-Payment-Gateway.html)。
+
+## 相关文档 {#related-documentation}
+
+<LinkCards>
+  <LinkCard to="/developers/gateway-template" title="网关模板" description="用一个 PHP 文件构建 POS 付款网关" />
+  <LinkCard to="/sell/take-payment/email-invoice" title="电子邮件发票" description="目前已声明自身字段的网关" />
+  <LinkCard to="/sell/take-payment/payment-screen" title="收款面板" description="收银员查看您所声明字段的位置" />
+</LinkCards>

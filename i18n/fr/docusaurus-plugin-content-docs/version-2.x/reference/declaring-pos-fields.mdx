@@ -1,0 +1,283 @@
+---
+title: Champs de paiement des passerelles
+slug: /developers/gateway-checkout-fields
+sidebar_label: Champs de paiement des passerelles
+sidebar_position: 10
+description: "Pour les développeurs de passerelles : deux filtres permettent au PDV d'afficher les champs de paiement de votre passerelle dans le volet de paiement avec ses propres contrôles, puis d'exécuter le process_payment() de votre passerelle avec les valeurs saisies par le caissier."
+---
+
+import RequirementsList from '@site/src/components/RequirementsList';
+import RequirementItem from '@site/src/components/RequirementItem';
+import LinkCards from '@site/src/components/LinkCards';
+import LinkCard from '@site/src/components/LinkCard';
+
+Cette page s'adresse aux développeurs d'une passerelle de paiement WooCommerce. Deux filtres indiquent au PDV les champs requis par votre passerelle. Le PDV affiche ensuite ces champs avec ses propres contrôles dans le [volet de paiement](../pos/checkout/payment-methods.mdx), ajoute une tuile dédiée à votre passerelle et exécute `validate_fields()` et `process_payment()` avec les valeurs saisies par le caissier. Vous n'avez pas à modifier votre code de paiement.
+
+Vous créez une passerelle de zéro ? Commencez par le [modèle de passerelle](./gateway-template.mdx). La passerelle qui utilise actuellement ces filtres est [Email Invoice](../payment/gateways/email-invoice.mdx).
+
+:::info Fonctionnalité Pro
+Sans [WCPOS Pro](../getting-started/pro-license.mdx), la caisse ne propose que les options Espèces et Carte ; votre passerelle nécessite donc Pro.
+:::
+
+Voici les étapes à suivre :
+
+1. Activez votre passerelle : renvoyez `gateway` depuis le filtre [`wcpos_payment_method_capture_mode`](#capture-mode).
+2. Déclarez ses champs avec le filtre [`wcpos_payment_method_fields`](#declare-the-fields) : choisissez parmi les quatre [composants](#components) et définissez le libellé du [bouton](#the-verb).
+3. Conservez `validate_fields()` et `process_payment()`. Le PDV les exécute avec les valeurs saisies par le caissier. Consultez [Validation](#validation), [Traitement du résultat par le PDV](#outcome) et [Renvoyer `failure` ou lancer une exception ?](#failure-or-throw)
+4. Activez la passerelle pour le PDV dans **WP Admin > PDV > Réglages > Caisse**. Consultez [Proposer un moyen de paiement à la caisse](../settings/wp-admin/checkout.mdx#enabling-a-gateway).
+5. Essayez-la à la caisse. La section [Affichage de vos champs au paiement](#what-the-cashier-sees) décrit ce que vous devriez voir.
+
+Aucune tuile à la caisse ? Consultez [En cas de problème](#troubleshooting).
+
+## Affichage de vos champs au paiement {#what-the-cashier-sees}
+
+Sans ces filtres, une passerelle tierce apparaît uniquement dans l'[onglet Caisse de la boutique web](../pos/checkout/legacy-tab.mdx), sous la forme de sa propre page de paiement WooCommerce dans le PDV. Avec ces filtres, elle dispose d'une tuile dans l'onglet **Moyens de paiement**, à côté de **Espèces** et **Carte** :
+
+1. Le caissier appuie sur **Paiement**, puis touche la tuile de votre passerelle.
+2. Vos champs s'affichent au-dessus du pavé numérique, dans l'ordre de leur déclaration, et sont déjà remplis si vous avez indiqué une source.
+3. Le bouton affiche votre libellé et le solde, par exemple **Envoyer la facture · $45.00**. Une passerelle avec des champs déclarés prélève toujours le solde entier ; le pavé numérique est donc verrouillé.
+4. Tant que chaque champ obligatoire n'a pas de valeur, la ligne sous le montant affiche **Saisir** et le libellé du champ, y compris pour une liste, et le bouton reste grisé. Une liste vide affiche **Choisir** et son libellé dans la liste.
+5. Le caissier appuie sur le bouton. Le PDV envoie les valeurs à votre passerelle, qui s'exécute comme lors d'un paiement sur votre boutique en ligne.
+
+La suite dépend de ce que votre passerelle a fait avec la commande : elle a été **payée**, elle a atteint le statut défini par la boutique pour votre passerelle ou elle a été **envoyée** au client pour un paiement ultérieur. Consultez [Traitement du résultat par le PDV](#outcome).
+
+## Les deux filtres {#the-two-filters}
+
+Les deux filtres reçoivent l'objet de la passerelle comme deuxième argument. Pour toute passerelle qui n'est pas la vôtre, renvoyez le premier argument sans le modifier.
+
+### Activer la passerelle : définir le mode de capture sur `gateway` {#capture-mode}
+
+```php
+add_filter( 'wcpos_payment_method_capture_mode', 'my_gateway_pos_mode', 10, 2 );
+
+function my_gateway_pos_mode( $mode, $gateway ) {
+	return 'my_gateway' === $gateway->id ? 'gateway' : $mode;
+}
+```
+
+### Déclarer les champs {#declare-the-fields}
+
+Renvoyez un tableau contenant `schema` (toujours `1`), un `verb` pour [le bouton](#the-verb) et vos `components` dans l'ordre où le caissier doit les voir. Dans cet exemple, chaque composant est d'abord créé, puis ajouté à la liste dans l'ordre voulu.
+
+```php
+add_filter( 'wcpos_payment_method_fields', 'my_gateway_pos_fields', 10, 2 );
+
+function my_gateway_pos_fields( $fields, $gateway ) {
+	if ( 'my_gateway' !== $gateway->id ) {
+		return $fields;
+	}
+
+	$note = array(
+		'component' => 'note',
+		'text'      => __( 'The customer gets an email with a link to pay.', 'my-gateway' ),
+	);
+
+	$email = array(
+		'component' => 'field',
+		'id'        => 'my_gateway_email',
+		'input'     => 'email',
+		'label'     => __( 'Email address', 'my-gateway' ),
+		'required'  => true,
+		'default'   => '',
+		'prefill'   => 'order.billing.email',
+	);
+
+	$save_email = array(
+		'component' => 'checkbox',
+		'id'        => 'my_gateway_save_email',
+		'label'     => __( 'Save email to billing address', 'my-gateway' ),
+		'default'   => false,
+	);
+
+	return array(
+		'schema'     => 1,
+		'verb'       => array(
+			'kind'  => 'send',
+			'label' => __( 'Send invoice', 'my-gateway' ),
+		),
+		'components' => array( $note, $email, $save_email ),
+	);
+}
+```
+
+Le PDV envoie chaque valeur sous l'`id` de son composant, comme le ferait un navigateur avec votre formulaire de paiement. Vos fonctions `validate_fields()` et `process_payment()` lisent `$_POST` comme auparavant. Une case cochée transmet `'1'`. Une case non cochée n'est pas transmise.
+
+## Composants {#components}
+
+Le PDV affiche un composant par ligne, dans l'ordre de leur déclaration. Il n'y a ni colonnes, ni groupes, ni champs qui apparaissent ou disparaissent selon la valeur d'un autre champ.
+
+### `field` {#component-field}
+
+- **Clés :** `id`, `label`, `input` (`text`, `email`, `tel` ou `number`), `required`, `default`, `prefill`
+- **Ce que voit le caissier :** un champ de texte avec le clavier adapté
+- **Ce que reçoit votre passerelle :** le texte saisi
+
+### `checkbox` {#component-checkbox}
+
+- **Clés :** `id`, `label`, `default` (`true` ou `false`)
+- **Ce que voit le caissier :** une case à cocher avec son libellé
+- **Ce que reçoit votre passerelle :** `'1'` si la case est cochée, rien sinon
+
+### `select` {#component-select}
+
+- **Clés :** `id`, `label`, `required`, `default`, `options` : une liste de paires `value` et `label`
+- **Ce que voit le caissier :** une liste de choix
+- **Ce que reçoit votre passerelle :** le `value` de l'option choisie
+
+### `note` {#component-note}
+
+- **Clés :** `text`
+- **Ce que voit le caissier :** une ligne de texte discrète
+- **Ce que reçoit votre passerelle :** rien
+
+<details>
+<summary>Règles appliquées par la boutique à votre bloc</summary>
+
+- **`id`** est la clé `$_POST` de votre passerelle. Utilisez les mêmes clés que dans votre formulaire `payment_fields()` afin que les deux parcours lisent les mêmes valeurs.
+- **Texte** — `label`, `text` et les libellés des options sont vos propres textes, à traduire comme le titre de votre passerelle. La boutique les nettoie pour ne conserver que du texte brut ; les balises HTML ne s'affichent donc pas.
+- **`prefill`** indique la source de la valeur initiale d'un `field` : `order.billing.email` ou `order.billing.phone`, depuis l'adresse de facturation de la commande. Si cette valeur est vide, le champ utilise son `default`.
+- **`required`** s'applique à `field` et `select`. Une case à cocher n'est jamais obligatoire.
+- Une valeur **`input`** qui ne fait pas partie des quatre valeurs possibles devient `text`.
+- La valeur par défaut d'un **`select`** qui ne correspond à aucune option est ignorée ; la liste est donc vide au départ.
+- **Ignoré et consigné** — la boutique omet un composant et ajoute une ligne à son journal sous *WooCommerce > Status > Logs*, source `woocommerce-pos`, dans les cas suivants :
+  - son nom `component` ne fait pas partie des quatre valeurs possibles
+  - un `field`, `checkbox` ou `select` a un `id` vide ou déjà utilisé
+  - un `select` n'a aucune option, ou une option dont `value` ou `label` n'est pas du texte
+  - un `note` n'a pas de texte. Si votre note affiche la description de votre passerelle, omettez-la lorsque la description est vide.
+- **`schema`** vaut `1`. La boutique envoie toujours le schéma 1 au PDV, quelle que soit la valeur renvoyée.
+
+</details>
+
+## Le bouton {#the-verb}
+
+`verb.label` définit le libellé du bouton. Celui-ci affiche votre libellé, un point médian et le montant, par exemple **Envoyer la facture · $45.00**. Si vous omettez le libellé, le PDV utilise le titre de votre passerelle.
+
+`verb.kind` vaut `take` ou `send`. Si vous l'omettez, sa valeur est `take`. Définissez-la selon le fonctionnement habituel de votre passerelle. Pour le moment, cette valeur ne change pas le bouton et ne détermine jamais le résultat : c'est l'action de `process_payment()` sur la commande qui le détermine.
+
+## Validation {#validation}
+
+Avant l'envoi, le PDV vérifie uniquement que chaque `field` et `select` obligatoire possède une valeur. Vérifiez tout le reste dans `validate_fields()` et ajoutez un avis d'erreur si une valeur est incorrecte. Pour afficher le message sous un champ, transmettez l'`id` de ce champ avec l'avis :
+
+<details>
+<summary>Exemple : validate_fields() avec un avis associé à un champ</summary>
+
+```php
+public function validate_fields() {
+	$field = array( 'id' => 'my_gateway_email' );
+	if ( ! is_email( wp_unslash( $_POST['my_gateway_email'] ?? '' ) ) ) {
+		wc_add_notice( __( 'Please enter a valid email address.', 'my-gateway' ), 'error', $field );
+		return false;
+	}
+	return true;
+}
+```
+
+</details>
+
+Un avis sans `id`, ou qui indique un `id` que vous n'avez pas déclaré, s'affiche sous tous les champs. Si vous renvoyez `false` sans avis, le message *Le moyen de paiement a refusé les informations saisies.* s'affiche. Dans tous les cas, aucun paiement n'est effectué et aucun code d'erreur n'est affiché : le caissier corrige la saisie et appuie de nouveau sur le bouton.
+
+## Traitement du résultat par le PDV {#outcome}
+
+Après le retour de `process_payment()`, le PDV détermine ce qui s'est passé en lisant la commande :
+
+- **Payée** — votre passerelle a appelé `payment_complete()` ou défini un statut que WooCommerce considère comme payé. Le PDV enregistre un paiement du montant total de la commande, puis termine la vente avec son reçu, comme pour tout autre moyen de paiement.
+- **Terminée avec le statut de votre passerelle** — votre passerelle a renvoyé `success` et laissé la commande impayée avec le **Statut de la commande** choisi pour votre passerelle dans les réglages de paiement du PDV de la boutique. La vente se termine à la caisse et une note est ajoutée à la commande. Consultez [Gestion du statut à la caisse](../settings/wp-admin/checkout.mdx#order-status-at-the-till).
+- **Envoyée** — votre passerelle a renvoyé `success` et laissé la commande impayée avec un autre statut, par exemple **En attente de paiement**, après l'envoi d'une facture par e-mail. L'écran de paiement devient l'écran **Facture envoyée** ; il affiche **à** et l'adresse saisie par le caissier, ainsi que le montant **dû**. La vente quitte la caisse et la commande attend le client dans l'écran [Commandes](../orders/index.mdx), où le caissier peut **Renvoyer** ou **Annuler la facture**. Consultez [Après l'envoi](../payment/gateways/email-invoice.mdx#invoice-sent).
+- **Refusée** — `process_payment()` a renvoyé `failure` ou a tenté de rediriger le caissier vers un autre site. Le PDV consigne [PAYMENT212](../error-codes/PAYMENT212.mdx) et affiche une notification : votre avis d'erreur en cas d'échec, ou une ligne indiquant le site en cas de redirection. Le PDV n'enregistre aucun paiement et la commande retrouve le moyen de paiement qu'elle avait auparavant.
+- **Exception levée** — le PDV affiche PAYMENT212 de la même façon, mais la boutique ne peut pas savoir si le paiement a été effectué. Avant toute nouvelle tentative, vérifiez auprès du prestataire de paiement si le montant a été prélevé : la boutique laisse la tentative ouverte et ajoute une note à la commande demandant à l'équipe de vérifier, puis d'annuler la tentative dans le PDV.
+
+Une redirection vers une page de votre propre boutique est considérée comme une réussite ; vous pouvez donc renvoyer `get_return_url( $order )`.
+
+<details>
+<summary>Détails d'une commande envoyée : adresse, renvoi, annulation de facture</summary>
+
+- **L'adresse** affichée sur l'écran d'envoi et dans la commande correspond à la valeur de votre premier champ `email` ou `tel`.
+- **Le statut de votre commande est conservé.** Pendant que la commande attend le client, le PDV ne la ramène pas à son propre statut ouvert. Tout paiement sur la commande, le paiement du client via votre lien, l'annulation ou le remboursement de la commande, ou **Annuler la facture** met fin à l'attente.
+- **Renvoyer** ouvre la commande à la caisse avec votre passerelle sélectionnée. Votre premier champ `email` ou `tel` est initialisé comme d'habitude à partir de sa source `prefill` ; si celle-ci ne fournit aucune valeur, il reprend la dernière adresse. Appuyer sur votre bouton exécute de nouveau `process_payment()`.
+- **Annuler la facture** est une action de la boutique, pas de votre passerelle : la commande revient au statut **Ouverte dans le PDV** et une note est ajoutée. Vous n'avez rien à gérer.
+
+</details>
+
+Les remboursements passent par `process_refund()` de votre passerelle si celle-ci déclare `supports( 'refunds' )`. Sinon, le remboursement est enregistré et l'argent est rendu manuellement.
+
+### Renvoyer `failure` ou lancer une exception ? {#failure-or-throw}
+
+Dans les deux cas, PAYMENT212 s'affiche au caissier. Le code d'erreur seul ne lui indique donc pas si le paiement a été effectué. Votre choix détermine la suite :
+
+- **Renvoyez `failure`** avec un avis d'erreur uniquement si vous savez qu'aucun paiement n'a été effectué, par exemple si le prestataire a refusé la carte ou si vous n'avez pas envoyé le débit. Le PDV considère la commande comme impayée et le caissier peut réessayer le paiement.
+- **Laissez passer l'exception** si le débit a été envoyé et que vous ne pouvez pas savoir ce qui s'est passé. La tentative reste ouverte afin de vérifier auprès du prestataire, comme indiqué plus haut dans **Exception levée**. La boutique consigne l'exception dans son journal, source `woocommerce-pos`. Sans avis d'erreur, la notification affiche le message de l'exception ; rédigez-le donc de façon compréhensible pour un caissier.
+
+## Conserver votre formulaire de paiement {#keep-the-form}
+
+Conservez `payment_fields()` tel quel. WCPOS 1.x n'appelle jamais les deux filtres et affiche donc votre passerelle avec ce formulaire. En 2.x, l'[onglet Caisse de la boutique web](../pos/checkout/legacy-tab.mdx) affiche le formulaire uniquement si l'application de l'appareil ne peut pas afficher vos champs. La même extension de passerelle fonctionne dans les deux versions.
+
+## En cas de problème {#troubleshooting}
+
+<details>
+<summary>Ma passerelle n'a pas de tuile dans l'onglet Moyens de paiement</summary>
+
+- Activez-la pour le PDV dans **WP Admin > PDV > Réglages > Caisse**. Consultez [Proposer un moyen de paiement à la caisse](../settings/wp-admin/checkout.mdx#enabling-a-gateway).
+- Sans WCPOS Pro, seules les options **Espèces** et **Carte** peuvent être activées.
+- Vérifiez ce que la boutique envoie : effectuez la requête `GET /wp-json/wcpos/v2/payment-methods` en vous connectant avec un compte autorisé à utiliser le PDV (un mot de passe d'application convient). Votre moyen de paiement doit afficher `"mode": "gateway"` sous `capture`, ainsi qu'un bloc `fields`.
+
+</details>
+
+<details>
+<summary>La tuile indique « indisponible pour le moment »</summary>
+
+Touchez la ligne pour voir la raison sous le nom de votre passerelle :
+
+- **Mettez l'application à jour pour utiliser** et le nom de votre passerelle : la boutique a envoyé un format de champs plus récent que celui pris en charge par l'application de cet appareil. Mettez l'application à jour. En attendant, la passerelle reste accessible dans l'[onglet Caisse de la boutique web](../pos/checkout/legacy-tab.mdx).
+- **Connexion requise** : une passerelle avec des champs déclarés s'exécute sur votre boutique ; la caisse doit donc être connectée.
+- **Prélève la commande entière ; indisponible après un premier paiement** : la commande contient déjà un paiement. Une passerelle avec des champs déclarés ne peut pas constituer une partie d'un paiement fractionné.
+
+</details>
+
+<details>
+<summary>Un champ que j'ai déclaré ne s'affiche pas</summary>
+
+Son `id` est vide ou utilisé deux fois, son nom `component` ne fait pas partie des quatre valeurs possibles, un `select` n'a aucune option ou une option dont `value` ou `label` n'est pas du texte, ou un `note` ne contient aucun texte. Chaque problème est consigné sur la boutique sous *WooCommerce > Status > Logs*, source `woocommerce-pos`.
+
+</details>
+
+<details>
+<summary>Le caissier voit une erreur sous un champ</summary>
+
+Il s'agit de l'avis de `validate_fields()`. Aucun paiement n'a été effectué et aucun code d'erreur n'est consigné. Consultez [Validation](#validation).
+
+</details>
+
+<details>
+<summary>Le caissier voit PAYMENT212 après avoir appuyé sur le bouton</summary>
+
+Votre `process_payment()` a renvoyé `failure`, levé une exception ou redirigé vers un autre site. La notification affiche votre avis d'erreur, le message de l'exception si vous n'avez ajouté aucun avis, ou une ligne indiquant le site en cas de redirection. Les exceptions et les redirections vers un autre site figurent aussi dans le journal de la boutique, source `woocommerce-pos`. Après une exception, la tentative reste ouverte jusqu'à ce que l'équipe vérifie auprès du prestataire et l'annule dans le PDV. Consultez [PAYMENT212](../error-codes/PAYMENT212.mdx) et [Renvoyer `failure` ou lancer une exception ?](#failure-or-throw)
+
+</details>
+
+<details>
+<summary>Le caissier voit PAYMENT113 après un envoi ou une annulation</summary>
+
+La boutique a effectué l'action demandée ; seule la copie de la commande conservée par la caisse n'a pas été enregistrée. Elle sera mise à jour lors de la prochaine synchronisation ; aucune action n'est à répéter. Consultez [PAYMENT113](../error-codes/PAYMENT113.mdx).
+
+</details>
+
+## Prérequis {#requirements}
+
+<RequirementsList>
+  <RequirementItem label="WCPOS">Version 2.0 ou ultérieure ; Pro est nécessaire pour les passerelles autres que Espèces et Carte</RequirementItem>
+  <RequirementItem label="WooCommerce">Une passerelle qui étend <code>WC_Payment_Gateway</code></RequirementItem>
+</RequirementsList>
+
+## Exemples et ressources {#resources}
+
+- **Exemple :** [wcpos/email-invoice-gateway](https://github.com/wcpos/email-invoice-gateway) déclare une note, un champ e-mail et une case à cocher, comme ci-dessus, avec sa propre fonction `validate_fields()`.
+- **Pour commencer :** le [modèle de passerelle](./gateway-template.mdx).
+- **WooCommerce :** la [référence WC_Payment_Gateway](https://woocommerce.github.io/code-reference/classes/WC-Payment-Gateway.html).
+
+## Documentation associée {#related-documentation}
+
+<LinkCards>
+  <LinkCard to="/developers/gateway-template" title="Modèle de passerelle" description="Créer une passerelle de paiement pour le PDV à partir d'un seul fichier PHP" />
+  <LinkCard to="/sell/take-payment/email-invoice" title="Facture par e-mail" description="La passerelle qui déclare actuellement ses champs" />
+  <LinkCard to="/sell/take-payment/payment-screen" title="Volet de paiement" description="Où le caissier voit vos champs" />
+</LinkCards>

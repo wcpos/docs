@@ -1,0 +1,283 @@
+---
+title: Campos de checkout do gateway de pagamento
+slug: /developers/gateway-checkout-fields
+sidebar_label: Campos de checkout do gateway de pagamento
+sidebar_position: 10
+description: "Para desenvolvedores de gateways de pagamento: dois filtros permitem que o WCPOS exiba os campos de checkout do seu gateway no painel de pagamento com seus próprios controles e, em seguida, execute process_payment() do gateway com o que o caixa informar."
+---
+
+import RequirementsList from '@site/src/components/RequirementsList';
+import RequirementItem from '@site/src/components/RequirementItem';
+import LinkCards from '@site/src/components/LinkCards';
+import LinkCard from '@site/src/components/LinkCard';
+
+Esta página é para desenvolvedores de um gateway de pagamento do WooCommerce. Dois filtros informam ao WCPOS quais campos o gateway precisa. Em seguida, o WCPOS exibe esses campos com seus próprios controles no [painel de pagamento](../pos/checkout/payment-methods.mdx), cria um bloco exclusivo para o gateway e executa `validate_fields()` e `process_payment()` do gateway com o que o caixa digitou. Você não altera o código de pagamento.
+
+Vai criar um gateway do zero? Comece pelo [modelo de gateway](./gateway-template.mdx). O gateway que usa esses filtros atualmente é o [Email Invoice](../payment/gateways/email-invoice.mdx).
+
+:::info Recurso Pro
+Sem o [WCPOS Pro](../getting-started/pro-license.mdx), o sistema de caixa oferece apenas Dinheiro e Cartão, então seu gateway precisa do Pro.
+:::
+
+O que fazer, em ordem:
+
+1. Ative seu gateway: retorne `gateway` no filtro [`wcpos_payment_method_capture_mode`](#capture-mode).
+2. Declare os campos com o filtro [`wcpos_payment_method_fields`](#declare-the-fields): escolha entre os quatro [componentes](#components) e defina o texto do [botão](#the-verb).
+3. Mantenha `validate_fields()` e `process_payment()`. O WCPOS os executa com o que o caixa digitou. Consulte [Validação](#validation), [O que o WCPOS faz com o resultado](#outcome) e [Retornar `failure` ou lançar uma exceção?](#failure-or-throw)
+4. Ative o gateway para o WCPOS em **WP Admin > POS > Configurações > Caixa**. Consulte [Oferecer uma forma de pagamento no caixa](../settings/wp-admin/checkout.mdx#enabling-a-gateway).
+5. Teste no caixa. [Como seus campos aparecem no checkout](#what-the-cashier-sees) explica o que você deve ver.
+
+Não aparece nenhum bloco no caixa? Consulte [Se algo der errado](#troubleshooting).
+
+## Como seus campos aparecem no checkout {#what-the-cashier-sees}
+
+Sem esses filtros, um gateway de terceiros aparece somente na [aba Checkout da loja virtual](../pos/checkout/legacy-tab.mdx), como uma página de pagamento própria do WooCommerce dentro do WCPOS. Com os filtros, ele ganha um bloco na aba **Pagamentos**, ao lado de **Dinheiro** e **Cartão**:
+
+1. O caixa pressiona **Finalizar Compra** e toca no bloco do gateway.
+2. Seus campos aparecem acima do teclado, na ordem em que foram declarados, já preenchidos quando você indicou uma origem.
+3. O botão mostra o texto definido por você e o saldo, por exemplo **Enviar fatura · $45.00**. Um gateway com campos declarados sempre cobra o valor total pendente, então o teclado fica bloqueado.
+4. Enquanto algum campo obrigatório não tiver um valor, a linha abaixo do valor mostra **Informe** e o rótulo do campo, inclusive para uma lista, e o botão permanece desativado. Uma lista vazia mostra **Selecione** e seu rótulo dentro da lista.
+5. O caixa pressiona o botão. O WCPOS envia os valores ao gateway, que é executado como no checkout da sua loja virtual.
+
+O que acontece em seguida depende do que o gateway fez com o pedido: ele foi **pago**, chegou ao status definido pela loja para o gateway ou foi **enviado** ao cliente para pagamento posterior. Consulte [O que o WCPOS faz com o resultado](#outcome).
+
+## Os dois filtros {#the-two-filters}
+
+Os dois filtros recebem o objeto do gateway como segundo argumento. Para qualquer gateway que não seja o seu, retorne o primeiro argumento sem alterações.
+
+### Ativação: defina o modo de captura como `gateway` {#capture-mode}
+
+```php
+add_filter( 'wcpos_payment_method_capture_mode', 'my_gateway_pos_mode', 10, 2 );
+
+function my_gateway_pos_mode( $mode, $gateway ) {
+	return 'my_gateway' === $gateway->id ? 'gateway' : $mode;
+}
+```
+
+### Declare os campos {#declare-the-fields}
+
+Retorne um array com `schema` (sempre `1`), um `verb` para o [botão](#the-verb) e seus `components` na ordem em que o caixa deve vê-los. Neste exemplo, cada componente é criado primeiro e depois listado na ordem desejada.
+
+```php
+add_filter( 'wcpos_payment_method_fields', 'my_gateway_pos_fields', 10, 2 );
+
+function my_gateway_pos_fields( $fields, $gateway ) {
+	if ( 'my_gateway' !== $gateway->id ) {
+		return $fields;
+	}
+
+	$note = array(
+		'component' => 'note',
+		'text'      => __( 'The customer gets an email with a link to pay.', 'my-gateway' ),
+	);
+
+	$email = array(
+		'component' => 'field',
+		'id'        => 'my_gateway_email',
+		'input'     => 'email',
+		'label'     => __( 'Email address', 'my-gateway' ),
+		'required'  => true,
+		'default'   => '',
+		'prefill'   => 'order.billing.email',
+	);
+
+	$save_email = array(
+		'component' => 'checkbox',
+		'id'        => 'my_gateway_save_email',
+		'label'     => __( 'Save email to billing address', 'my-gateway' ),
+		'default'   => false,
+	);
+
+	return array(
+		'schema'     => 1,
+		'verb'       => array(
+			'kind'  => 'send',
+			'label' => __( 'Send invoice', 'my-gateway' ),
+		),
+		'components' => array( $note, $email, $save_email ),
+	);
+}
+```
+
+O WCPOS envia cada valor usando o `id` do componente, da mesma forma que um navegador envia o formulário de checkout. `validate_fields()` e `process_payment()` continuam lendo `$_POST` como antes. Uma caixa de seleção marcada chega como `'1'`. Uma caixa desmarcada não é enviada.
+
+## Componentes {#components}
+
+O WCPOS exibe um componente por linha, na ordem declarada. Não há colunas, grupos nem campos que apareçam ou desapareçam conforme o valor de outro campo.
+
+### `field` {#component-field}
+
+- **Chaves:** `id`, `label`, `input` (`text`, `email`, `tel` ou `number`), `required`, `default`, `prefill`
+- **O caixa vê:** uma caixa de texto com o teclado correspondente
+- **O gateway recebe:** o texto digitado
+
+### `checkbox` {#component-checkbox}
+
+- **Chaves:** `id`, `label`, `default` (`true` ou `false`)
+- **O caixa vê:** uma caixa de seleção com seu rótulo
+- **O gateway recebe:** `'1'` quando marcada; nada quando desmarcada
+
+### `select` {#component-select}
+
+- **Chaves:** `id`, `label`, `required`, `default`, `options`: uma lista de pares `value` e `label`
+- **O caixa vê:** uma lista de opções para escolher
+- **O gateway recebe:** o `value` da opção escolhida
+
+### `note` {#component-note}
+
+- **Chaves:** `text`
+- **O caixa vê:** uma linha de texto discreta
+- **O gateway recebe:** nada
+
+<details>
+<summary>Regras aplicadas pela loja ao bloco</summary>
+
+- **`id`** é a chave do `$_POST` do gateway. Use as mesmas chaves do formulário `payment_fields()`, para que os dois caminhos leiam os mesmos valores.
+- **Texto** — `label`, `text` e os rótulos das opções são definidos por você e traduzidos como o título do gateway. A loja os limpa para manter somente texto simples, então as tags HTML não aparecem.
+- **`prefill`** indica de onde um `field` obtém seu valor inicial: `order.billing.email` ou `order.billing.phone`, do endereço de cobrança do pedido. Se esse valor estiver vazio, o campo começa com seu `default`.
+- **`required`** se aplica a `field` e `select`. Uma caixa de seleção nunca é obrigatória.
+- Um valor de **`input`** que não seja um dos quatro permitidos se torna `text`.
+- Um **valor padrão de `select`** que não corresponda a uma das opções é descartado, então a lista começa vazia.
+- **Ignorado e registrado** — a loja omite um componente e adiciona uma linha ao log em *WooCommerce > Status > Logs*, com a origem `woocommerce-pos`, quando:
+  - o nome de `component` não corresponde a um dos quatro permitidos
+  - um `field`, `checkbox` ou `select` tem `id` vazio ou repetido
+  - um `select` não tem opções ou uma opção cujo `value` ou `label` não seja texto
+  - um `note` tem texto vazio. Se a nota mostrar a descrição do gateway, omita a nota quando a descrição estiver vazia.
+- **`schema`** é `1`. A loja sempre envia o schema 1 ao WCPOS, independentemente do que você retornar.
+
+</details>
+
+## O botão {#the-verb}
+
+`verb.label` define o texto do botão. Ele mostra o rótulo definido por você, um ponto e o valor, como em **Enviar fatura · $45.00**. Se você omitir o rótulo, o WCPOS usa o título do gateway.
+
+`verb.kind` é `take` ou `send`. Se omitido, assume `take`. Defina-o de acordo com o comportamento habitual do gateway. Atualmente, isso não altera o botão e nunca determina o resultado: quem determina é o que `process_payment()` faz com o pedido.
+
+## Validação {#validation}
+
+Antes de enviar, o WCPOS verifica apenas se todos os `field` e `select` obrigatórios têm um valor. Verifique todo o restante em `validate_fields()` e adicione um aviso de erro quando um valor estiver incorreto. Para mostrar a mensagem abaixo de um campo, passe o `id` desse campo junto com o aviso:
+
+<details>
+<summary>Exemplo: validate_fields() com aviso associado a um campo</summary>
+
+```php
+public function validate_fields() {
+	$field = array( 'id' => 'my_gateway_email' );
+	if ( ! is_email( wp_unslash( $_POST['my_gateway_email'] ?? '' ) ) ) {
+		wc_add_notice( __( 'Please enter a valid email address.', 'my-gateway' ), 'error', $field );
+		return false;
+	}
+	return true;
+}
+```
+
+</details>
+
+Um aviso sem `id`, ou que indique um `id` não declarado, aparece abaixo de todos os campos. Retornar `false` sem um aviso mostra *O método de pagamento rejeitou os dados informados.* Em todos os casos, nenhum pagamento foi realizado e nenhum código de erro é exibido: o caixa corrige os dados e pressiona o botão novamente.
+
+## O que o WCPOS faz com o resultado {#outcome}
+
+Depois que `process_payment()` retorna, o WCPOS consulta o pedido para saber o que aconteceu:
+
+- **Pago** — o gateway chamou `payment_complete()` ou definiu um status que o WooCommerce considera pago. O WCPOS registra um pagamento no valor total do pedido, e a venda é concluída com o recibo, como acontece com qualquer outra forma de pagamento.
+- **Concluído no status do gateway** — o gateway retornou `success` e deixou o pedido sem pagamento, no **Status do pedido** escolhido pela loja para esse gateway nas configurações de checkout do WCPOS. A venda é concluída no caixa, com uma observação no pedido. Consulte [Como o caixa trata o status](../settings/wp-admin/checkout.mdx#order-status-at-the-till).
+- **Enviado** — o gateway retornou `success` e deixou o pedido sem pagamento em qualquer outro status, por exemplo **Aguardando pagamento**, com uma fatura enviada por e-mail. O checkout se transforma na tela **Fatura enviada**, que mostra **para**, o endereço informado pelo caixa e o valor **pendente**. A venda sai do caixa e o pedido aguarda o cliente na tela [Pedidos](../orders/index.mdx), onde o caixa pode **Enviar novamente** ou **Cancelar fatura**. Consulte [Depois de enviar](../payment/gateways/email-invoice.mdx#invoice-sent).
+- **Recusado** — `process_payment()` retornou `failure` ou tentou redirecionar o caixa para outro site. O WCPOS registra [PAYMENT212](../error-codes/PAYMENT212.mdx) e exibe uma notificação: seu aviso de erro em caso de falha ou uma linha que identifica o site em caso de redirecionamento. O WCPOS não registra nenhum pagamento, e o pedido volta à forma de pagamento anterior.
+- **Uma exceção foi lançada** — o WCPOS exibe PAYMENT212 da mesma forma, mas a loja não consegue saber se houve movimentação de dinheiro. Antes de tentar novamente, confirme com o provedor de pagamento se houve cobrança: a loja mantém a tentativa aberta e adiciona uma observação ao pedido pedindo que a equipe verifique e depois cancele a tentativa no WCPOS.
+
+Um redirecionamento para uma página da sua própria loja conta como sucesso, então retornar `get_return_url( $order )` funciona.
+
+<details>
+<summary>Mais detalhes sobre um pedido enviado: endereço, enviar novamente e cancelar fatura</summary>
+
+- **O endereço** exibido na tela de envio e no pedido é o valor do primeiro campo `email` ou `tel`.
+- **O status do pedido é mantido.** Enquanto o pedido aguarda o cliente, o WCPOS não o altera de volta para seu próprio status aberto. A espera termina quando é feito um pagamento no pedido, quando o cliente paga pelo seu link, quando o pedido é cancelado ou reembolsado, ou quando alguém seleciona **Cancelar fatura**.
+- **Enviar novamente** abre o pedido no caixa com seu gateway selecionado. O primeiro campo `email` ou `tel` começa como de costume, usando sua origem `prefill`; se ela não fornecer um valor, o último endereço fica preenchido. Ao pressionar o botão, `process_payment()` é executado novamente.
+- **Cancelar fatura** é uma ação da loja, não do gateway: o pedido volta a **POS aberto** com uma observação. Você não precisa tratar esse caso.
+
+</details>
+
+Os reembolsos passam por `process_refund()` do gateway quando ele declara `supports( 'refunds' )`. Sem esse suporte, o reembolso é registrado e o dinheiro é devolvido manualmente.
+
+### Retornar `failure` ou lançar uma exceção? {#failure-or-throw}
+
+As duas opções mostram PAYMENT212 ao caixa, então o código de erro sozinho não informa se houve movimentação de dinheiro. Sua escolha determina o que acontece em seguida:
+
+- **Retorne `failure`** com um aviso de erro somente quando você souber que nenhum valor foi movimentado, por exemplo, se o provedor recusou o cartão ou se a cobrança nem chegou a ser enviada. O WCPOS considera o pedido não pago, e o caixa pode tentar cobrar novamente.
+- **Deixe a exceção passar** quando a cobrança foi enviada e você não sabe o que aconteceu. A tentativa permanece aberta para uma consulta ao provedor, como em **Uma exceção foi lançada** acima. A loja registra a exceção no log, com a origem `woocommerce-pos`. Sem um aviso de erro, a notificação mostra a mensagem da exceção, então escreva uma mensagem que o caixa consiga entender.
+
+## Mantenha seu formulário de pagamento {#keep-the-form}
+
+Mantenha `payment_fields()` como está. O WCPOS 1.x nunca chama os dois filtros, então exibe o gateway com esse formulário. No 2.x, a [aba Checkout da loja virtual](../pos/checkout/legacy-tab.mdx) exibe o formulário somente quando o aplicativo no dispositivo não consegue mostrar seus campos. O mesmo plugin de gateway funciona nas duas versões.
+
+## Se algo der errado {#troubleshooting}
+
+<details>
+<summary>Meu gateway não aparece na aba Pagamentos</summary>
+
+- Ative o gateway para o WCPOS em **WP Admin > POS > Configurações > Caixa**. Consulte [Oferecer uma forma de pagamento no caixa](../settings/wp-admin/checkout.mdx#enabling-a-gateway).
+- Sem o WCPOS Pro, somente **Dinheiro** e **Cartão** podem ser ativados.
+- Confira o que a loja envia: faça uma solicitação `GET /wp-json/wcpos/v2/payment-methods`, autenticando-se como um usuário com acesso ao WCPOS (uma senha de aplicativo funciona). Seu método deve mostrar `"mode": "gateway"` em `capture` e um bloco `fields`.
+
+</details>
+
+<details>
+<summary>O bloco aparece como "indisponível no momento"</summary>
+
+Toque na linha para ver o motivo abaixo do nome do gateway:
+
+- **Atualize o aplicativo para usar** e o nome do gateway: a loja enviou um formato de campos mais recente do que o aplicativo neste dispositivo consegue ler. Atualize o aplicativo. Enquanto isso, o gateway aparece na [aba Checkout da loja virtual](../pos/checkout/legacy-tab.mdx).
+- **Requer conexão**: um gateway com campos declarados é executado na sua loja, então o caixa precisa estar conectado à internet.
+- **Usa o pedido inteiro, então não pode ser usado depois de um pagamento**: o pedido já tem um pagamento. Um gateway com campos declarados não pode ser uma parte de um pagamento dividido.
+
+</details>
+
+<details>
+<summary>Um campo que declarei não aparece</summary>
+
+O `id` está vazio ou foi usado duas vezes, o nome de `component` não corresponde a um dos quatro permitidos, um `select` não tem opções ou tem uma opção cujo `value` ou `label` não seja texto, ou um `note` não tem texto. Cada caso é registrado no log da loja em *WooCommerce > Status > Logs*, com a origem `woocommerce-pos`.
+
+</details>
+
+<details>
+<summary>O caixa vê um erro abaixo de um campo</summary>
+
+Esse é o aviso de `validate_fields()`. Nenhum pagamento foi realizado e nenhum código de erro foi registrado. Consulte [Validação](#validation).
+
+</details>
+
+<details>
+<summary>O caixa vê PAYMENT212 depois de pressionar o botão</summary>
+
+`process_payment()` retornou `failure`, lançou uma exceção ou redirecionou para outro site. A notificação mostra seu aviso de erro, a mensagem da exceção quando você não adicionou um aviso ou uma linha que identifica o site em caso de redirecionamento. Exceções e redirecionamentos para outros sites também aparecem no log da loja, com a origem `woocommerce-pos`. Depois de uma exceção, a tentativa permanece aberta até que a equipe consulte o provedor e a cancele no WCPOS. Consulte [PAYMENT212](../error-codes/PAYMENT212.mdx) e [Retornar `failure` ou lançar uma exceção?](#failure-or-throw)
+
+</details>
+
+<details>
+<summary>O caixa vê PAYMENT113 depois de enviar ou cancelar</summary>
+
+A loja executou a ação solicitada; apenas a cópia do pedido no caixa não foi salva. Ela será atualizada na próxima sincronização, sem necessidade de repetir a ação. Consulte [PAYMENT113](../error-codes/PAYMENT113.mdx).
+
+</details>
+
+## Requisitos {#requirements}
+
+<RequirementsList>
+  <RequirementItem label="WCPOS">2.0 ou posterior; Pro para gateways além de Dinheiro e Cartão</RequirementItem>
+  <RequirementItem label="WooCommerce">Um gateway que estenda <code>WC_Payment_Gateway</code></RequirementItem>
+</RequirementsList>
+
+## Exemplos e recursos {#resources}
+
+- **Exemplo:** [wcpos/email-invoice-gateway](https://github.com/wcpos/email-invoice-gateway) declara uma nota, um campo de e-mail e uma caixa de seleção, como no exemplo acima, com seu próprio `validate_fields()`.
+- **Ponto de partida:** o [modelo de gateway](./gateway-template.mdx).
+- **WooCommerce:** a [referência de WC_Payment_Gateway](https://woocommerce.github.io/code-reference/classes/WC-Payment-Gateway.html).
+
+## Documentação relacionada {#related-documentation}
+
+<LinkCards>
+  <LinkCard to="/developers/gateway-template" title="Modelo de gateway" description="Crie um gateway de pagamento para o WCPOS em um único arquivo PHP" />
+  <LinkCard to="/sell/take-payment/email-invoice" title="Enviar fatura por e-mail" description="O gateway que declara seus campos atualmente" />
+  <LinkCard to="/sell/take-payment/payment-screen" title="Painel de pagamento" description="Onde o caixa vê seus campos" />
+</LinkCards>
