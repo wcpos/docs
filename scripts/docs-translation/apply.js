@@ -8,7 +8,7 @@ const { boldLabels, translatedPageLabels } = require('./page-labels');
 const { quotedMessages, sameMessage } = require('./app-messages');
 const { QUARANTINE_AFTER } = require('./worklist');
 const {
-  decodeDocsUnitSource, unitKey, STRUCTURAL_ISSUE_CODES, tableCellCount, sourceNumbersKept,
+  decodeDocsUnitSource, unitKey, STRUCTURAL_ISSUE_CODES, tableCellCount, sourceNumbersKept, unitIssues,
 } = require('./recover');
 const { readState, serializeState, writeState, unitHash, attemptKeys } = require('./state');
 const {
@@ -16,7 +16,7 @@ const {
   restoreNonBreadcrumbInlineCodeSpans,
 } = require('./heading-anchors');
 const {
-  normalizeAdminBreadcrumbInlineCode, validateDocsMdxStructure, validateProtectedTermsInText,
+  normalizeAdminBreadcrumbInlineCode, validateDocsMdxStructure,
 } = require('./docs-qa');
 const {
   LOCALES, sourceToTranslatedPath,
@@ -107,8 +107,7 @@ function applyResults({ rootDir, plan, results }) {
         if (tableCellCount(decoded) !== tableCellCount(text)) reasons.push('table_shape');
         if (text.split('\n').length !== decoded.split('\n').length) reasons.push('line_count');
         if (unit.type !== 'paragraph' && text.includes('\n')) reasons.push('non_paragraph_newline');
-        issues = [...validateDocsMdxStructure(decoded, text, target, locale),
-          ...validateProtectedTermsInText(decoded, text, target)];
+        issues = unitIssues({ source: decoded, translation: text, locale, file: target, messages: entry.app_messages });
         reasons.push(...new Set(issues.filter(issue => STRUCTURAL_ISSUE_CODES.has(issue.code)).map(issue => issue.code)));
         reasons.push(...findRenderIssues(decoded, text));
         const kept = boldLabels(decoded).filter(label => pageTranslatedLabels.has(label) && text.includes(`**${label}**`));
@@ -160,8 +159,10 @@ function applyResults({ rootDir, plan, results }) {
         out = canonicalizeDescriptionQuoting(out).content;
         const reasons = [];
         if (!validateFrontmatter(out).valid || findTrailingBackslashValues(out).length) reasons.push('frontmatter');
+        // Not protected_term_removed: every unit with a product name was checked above or when it was
+        // recovered, text outside units is copied unchanged, and a quoted app message may leave the name out.
         reasons.push(...new Set(validateDocsMdxStructure(english, out, target, locale)
-          .filter(issue => STRUCTURAL_ISSUE_CODES.has(issue.code)).map(issue => issue.code)));
+          .filter(issue => STRUCTURAL_ISSUE_CODES.has(issue.code) && issue.code !== 'protected_term_removed').map(issue => issue.code)));
         if (existing && missingPreservedHeadingAnchors(english, out, existing)
           .filter(anchor => english.includes(anchor)).length) reasons.push('missing_preserved_anchors');
         const propHits = findUntranslatedProps(english, out);

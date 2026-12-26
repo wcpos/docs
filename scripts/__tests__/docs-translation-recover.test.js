@@ -156,6 +156,23 @@ describe('pairLooksRight', () => {
     })).toBe(true);
   });
 
+  describe('product names in a quoted app message', () => {
+    const UPDATE = 'Update the WooCommerce POS plugin on this site to continue';
+    const SAME = 'Aktualisieren Sie das WCPOS-Plugin auf dieser Website';
+    const messages = { [UPDATE]: [SAME] };
+    const pair = [`A store reads "${UPDATE}"`, `Ein Shop zeigt „${SAME}“`];
+    it.each([
+      ['accepts the app text', ...pair, messages, true],
+      ['needs the messages for it', ...pair, undefined, false],
+      ['rejects a name also lost outside the quote', `WooCommerce reads "${UPDATE}"`, pair[1], messages, false],
+      ['rejects a reworded message', pair[0], 'Ein Shop zeigt „Bringen Sie das WCPOS-Plugin auf den neuesten Stand“', messages, false],
+      ['rejects a lost number', `${pair[0]} for 30 days`, pair[1], messages, false],
+      ['rejects changed inline code', `${pair[0]} and \`start\``, `${pair[1]} und \`stop\``, messages, false],
+    ])('%s', (_name, source, translation, given, expected) => {
+      expect(pairLooksRight({ source, translation, locale: 'de', file: 'de.mdx', messages: given })).toBe(expected);
+    });
+  });
+
   it('compares digit runs as multisets, allowing a different order', () => {
     expect(pairLooksRight({ source: '10 then 20.', translation: '20 después de 10.', locale: 'es', file: 'es.mdx' })).toBe(true);
   });
