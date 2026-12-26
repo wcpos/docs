@@ -649,6 +649,22 @@ describe('quoted app messages', () => {
       .toMatchObject({ applied: 1, rejected: 0, files_written: [TARGET] });
   });
 
+  const EXACT = 'Dort steht **Ihr Shop hat diese Bestellung geändert.**';
+  const IMAGE = ['<Image alt="Receipt preview" />', 'Receipt preview'];
+  it.each([
+    ['rejected for another reason', 1, EXACT, [], { applied: 0, rejected_details: [{ target: TARGET, unit: 'u0', reason: 'numbers' }] }, true],
+    ['missing from the results', 1, undefined, [], { missing: 1, rejected: 0 }, true],
+    ['accepted in a rejected file', 1, `${EXACT} 3`, [IMAGE],
+      { applied: 2, rejected_details: [{ target: TARGET, unit: null, reason: expect.stringContaining('untranslated_props') }] }, true],
+    ['accepted', 1, `${EXACT} 3`, [], { applied: 1, rejected: 0 }, false],
+    ['rejected with an attempt left', 2, REWORDED, [], { applied: 0, rejected: 1 }, false],
+  ])('a unit %s is named only if it parks in this run', (_name, left, german, others, report, named) => {
+    const english = `${QUOTING} 3`;
+    writeState(rootDir, { [TARGET]: { attempts: { [mdxHash(0, `${english}\n`)]: QUARANTINE_AFTER - left } } });
+    expect(applyUnits([[english, german], ...others])).toMatchObject({ ...report,
+      app_messages_parked: named ? [{ target: TARGET, unit: 'u0', messages: [MESSAGE] }] : [] });
+  });
+
   it('names every parked unit that quotes a message in stdout, the report and report.md', () => {
     const other = sourceToTranslatedPath(SOURCE, 'ar');
     const parked = (target, unit, messages) => ({ target, unit, source: QUOTING, attempts: 3, ...(messages && { app_messages: messages }) });

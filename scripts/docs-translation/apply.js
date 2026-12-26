@@ -76,6 +76,7 @@ function applyResults({ rootDir, plan, results }) {
       .filter(([index]) => units[index])
       .map(([index, text]) => [decodeDocsUnitSource(parsed, units[index]), text])) : null;
     const accepted = {};
+    const quoting = [];
     const hashes = units.map(unit => unitHash(kind === 'mdx' ? unitKey(unit, decodeDocsUnitSource(parsed, unit)) : ['json', unit.key, '', unit.source].join('\u0000')));
     const keys = attemptKeys(hashes);
     for (const index of pending) {
@@ -85,6 +86,8 @@ function applyResults({ rootDir, plan, results }) {
       const hash = hashes[index];
       // Count pending attempts now; clear translated ones after whole-file checks.
       (saved.attempts ??= {})[keys[index]] = (saved.attempts[keys[index]] ?? 0) + 1;
+      const appMessages = kind === 'mdx' ? quotedMessages(decoded, entry.app_messages ?? {}) : [];
+      if (appMessages.length) quoting.push({ key: keys[index], unit: id, messages: appMessages });
       let text = results.filter(result => result?.locale === locale)
         .map(result => result.files?.[target]?.[id]).find(value => value !== undefined);
       if (typeof text !== 'string') {
@@ -115,7 +118,6 @@ function applyResults({ rootDir, plan, results }) {
         const translatedPlaceholders = (text.match(/\{[^{}]*\}/g) ?? []).sort();
         if (JSON.stringify(sourcePlaceholders) !== JSON.stringify(translatedPlaceholders)) reasons.push('placeholders');
       }
-      const appMessages = kind === 'mdx' ? quotedMessages(decoded, entry.app_messages ?? {}) : [];
       const reworded = appMessages.filter(message => !sameMessage(text, entry.app_messages[message]));
       reasons.push(...reworded.map(message => `app_message_reworded (${message})`));
       if (!(kind === 'json' && decoded.includes('|'))) {
@@ -128,9 +130,6 @@ function applyResults({ rootDir, plan, results }) {
       if (reasons.length) {
         report.rejected += 1;
         report.rejected_details.push({ target, unit: id, reason: reasons.join(', ') });
-        if (reworded.length && saved.attempts[keys[index]] >= QUARANTINE_AFTER) {
-          parked.set(`${target} ${id}`, { target, unit: id, messages: appMessages });
-        }
         continue;
       }
       const codes = [...new Set(issues.filter(issue => !STRUCTURAL_ISSUE_CODES.has(issue.code)).map(issue => issue.code))];
@@ -179,7 +178,7 @@ function applyResults({ rootDir, plan, results }) {
         }
       }
     }
-    candidates.push({ entry, english, existing, out, complete, accepted, translatedKeys, fileRejected });
+    candidates.push({ entry, english, existing, out, complete, accepted, translatedKeys, fileRejected, quoting });
   }
 
   const proposed = new Map(candidates.filter(item => item.complete && item.out !== item.existing)
@@ -200,9 +199,13 @@ function applyResults({ rootDir, plan, results }) {
   }
 
   const writes = [];
-  for (const { entry, out, existing, complete, accepted, translatedKeys, fileRejected } of candidates) {
+  for (const { entry, out, existing, complete, accepted, translatedKeys, fileRejected, quoting } of candidates) {
     const saved = state[entry.target];
     if (!fileRejected) for (const key of translatedKeys) delete saved.attempts?.[key];
+    // The attempts are settled here, so this covers every way a unit can park in this run.
+    for (const { key, unit, messages } of quoting) {
+      if (saved.attempts?.[key] >= QUARANTINE_AFTER) parked.set(`${entry.target} ${unit}`, { target: entry.target, unit, messages });
+    }
     if (!Object.keys(saved.attempts ?? {}).length) delete saved.attempts;
     const held = proposed.has(entry.target) && report.sources_held_back.includes(entry.source);
     if (complete && !held) {
