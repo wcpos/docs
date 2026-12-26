@@ -402,6 +402,23 @@ describe('app messages', () => {
     }
   });
 
+  it('keeps a page whose quoted app text leaves out a product name, until that text changes', () => {
+    const update = 'Update the WooCommerce POS plugin to continue';
+    const texts = text => write('scripts/docs-translation/app-messages.json', { tag: '1.2.3', messages: { [update]: { de: [text] } } });
+    const [english, german] = [`A store reads "${update}".`, 'Ein Shop zeigt „Aktualisieren Sie das WCPOS-Plugin“.'];
+    texts('Aktualisieren Sie das WCPOS-Plugin');
+    addDoc(V2, english, german);
+    addDoc(DOC, english, german);
+    commitFixtures();
+    writeState(rootDir, Object.fromEntries([V2, DOC].map(file => [sourceToTranslatedPath(file, 'de'), { source: git('hash-object', file) }])));
+    // The 1.x page describes an older app, so it gets no exemption.
+    expect(schedule().plan.targets).toMatchObject([{ target: TARGET, reasons: { changed: 1 } }]);
+    texts('Bitte das WCPOS-Plugin aktualisieren');
+    expect(schedule().plan.targets.find(entry => entry.target === V2_TARGET)).toMatchObject({
+      status: 'translate', pending: [0], reasons: { changed: 1 }, app_messages: { [update]: ['Bitte das WCPOS-Plugin aktualisieren'] },
+    });
+  });
+
   it('names the messages of a parked unit, and only of one that quotes any', () => {
     addDoc(V2, [quoting, pinned].join('\n\n'), null);
     commitFixtures();

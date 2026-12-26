@@ -649,6 +649,23 @@ describe('quoted app messages', () => {
       .toMatchObject({ applied: 1, rejected: 0, files_written: [TARGET] });
   });
 
+  describe('product names', () => {
+    const UPDATE = 'Update the WooCommerce POS plugin on this site to continue';
+    const [SAME, OTHER] = ['Aktualisieren Sie das WCPOS-Plugin auf dieser Website', 'Bringen Sie das WCPOS-Plugin auf den neuesten Stand'];
+    const names = { app_messages: { [UPDATE]: [SAME] } };
+    it.each([
+      ['only in the quoted message', `A store reads "${UPDATE}"`, `Ein Shop zeigt „${SAME}“`, names, null],
+      ['in a quote that differs in case and full stop', `A store reads **${UPDATE.replace('Update', 'update')}.**`, `Ein Shop zeigt **${SAME}**`, names, null],
+      ['also outside the quote', `WooCommerce reads "${UPDATE}"`, `Der Shop zeigt „${SAME}“`, names, 'protected_term_removed'],
+      ['in a reworded message', `A store reads "${UPDATE}"`, `Ein Shop zeigt „${OTHER}“`, names, `protected_term_removed, app_message_reworded (${UPDATE})`],
+      ['in a unit without app messages', `A store reads "${UPDATE}"`, `Ein Shop zeigt „${SAME}“`, { app_messages: undefined }, 'protected_term_removed'],
+    ])('a name missing from the translation, in English %s', (_name, english, german, entry, reason) => {
+      expect(applyUnits([[english, german]], entry)).toMatchObject(reason
+        ? { applied: 0, files_written: [], rejected_details: [{ target: TARGET, unit: 'u0', reason }] }
+        : { applied: 1, files_written: [TARGET], rejected_details: [] });
+    });
+  });
+
   const EXACT = 'Dort steht **Ihr Shop hat diese Bestellung geändert.**';
   const IMAGE = ['<Image alt="Receipt preview" />', 'Receipt preview'];
   it.each([

@@ -28,13 +28,24 @@ function sameMessage(text, wanted) {
 const wholeMessages = new WeakMap();
 
 // Only a whole bold or double-quoted span quotes the app; the same words in plain prose do not.
+const quotedSpans = source => [/\*\*([^*]+)\*\*/g, /"([^"]+)"/g, /“([^“”]+)”/g]
+  .flatMap(pattern => [...source.matchAll(pattern)]
+    .map(match => ({ start: match.index, end: match.index + match[0].length, whole: withoutFullStop(match[1]) })));
+
 function quotedMessages(source, messages) {
-  const spans = new Set([/\*\*([^*]+)\*\*/g, /"([^"]+)"/g, /“([^“”]+)”/g]
-    .flatMap(pattern => [...source.matchAll(pattern)].map(match => withoutFullStop(match[1]))));
+  const spans = new Set(quotedSpans(source).map(span => span.whole));
   if (!spans.size) return [];
   // Normalising every message for every unit made a run minutes longer, so it is done once per message list.
   if (!wholeMessages.has(messages)) wholeMessages.set(messages, Object.keys(messages).map(message => [message, withoutFullStop(message)]));
   return wholeMessages.get(messages).filter(([, whole]) => spans.has(whole)).map(([message]) => message);
+}
+
+// The source with the spans that quote these messages blanked out, as quotedMessages finds them.
+function withoutQuotedMessages(source, messages) {
+  const wholes = new Set(messages.map(withoutFullStop));
+  const chars = source.split('');
+  for (const { start, end, whole } of quotedSpans(source)) if (wholes.has(whole)) chars.fill(' ', start, end);
+  return chars.join('');
 }
 
 function readMessages(rootDir) {
@@ -61,5 +72,5 @@ function messagesForLocale(messages, locale, glossary) {
 const describesCurrentApp = source => /^versioned_docs\/version-2\.x\/.*\.mdx?$/.test(source);
 
 module.exports = {
-  MESSAGES_PATH, sameMessage, quotedMessages, readMessages, messagesForLocale, describesCurrentApp,
+  MESSAGES_PATH, sameMessage, quotedMessages, withoutQuotedMessages, readMessages, messagesForLocale, describesCurrentApp,
 };

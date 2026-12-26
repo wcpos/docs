@@ -1,5 +1,5 @@
 const { collectMessages } = require('../build-app-messages');
-const { sameMessage, quotedMessages, messagesForLocale } = require('../docs-translation/app-messages');
+const { sameMessage, quotedMessages, withoutQuotedMessages, messagesForLocale } = require('../docs-translation/app-messages');
 
 describe('quotedMessages', () => {
   const messages = { 'Your store changed this order.': {}, "This card can't be used": {} };
@@ -12,6 +12,16 @@ describe('quotedMessages', () => {
     ['**Note: your store changed this order.**', []],
   ])('finds messages that fill a bold or double-quoted span: %s', (source, expected) => {
     expect(quotedMessages(source, messages)).toEqual(expected);
+  });
+});
+
+describe('withoutQuotedMessages', () => {
+  it.each([
+    ['It says "update  The WCPOS plugin".', 'It says .'],
+    ['It says **“Update the WCPOS plugin.”** in WCPOS', 'It says in WCPOS'],
+    ['Update the WCPOS plugin, or **WCPOS** fails', 'Update the WCPOS plugin, or **WCPOS** fails'],
+  ])('takes out only the spans that quote a message: %s', (source, expected) => {
+    expect(withoutQuotedMessages(source, ['Update the WCPOS plugin.']).replace(/\s+/g, ' ')).toBe(expected);
   });
 });
 

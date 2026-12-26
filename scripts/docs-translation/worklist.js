@@ -121,10 +121,10 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
         try { targetJson = JSON.parse(targetText); } catch { targetJson = undefined; }
       }
       const oldJson = kind === 'json' && old.text !== null ? JSON.parse(old.text) : null;
-      const { translations: recovered = new Map(), unpairedTarget = 0, oldKeys = new Set(), rejectedKeys = new Set() } = kind === 'mdx' && old.text !== null ? recoverTranslations({
-        file: target, locale, oldEnglishPath: source, oldEnglish: old.text, target: targetText,
-      }) : {};
       const pageMessages = describesCurrentApp(source) ? localeMessages[locale] : {};
+      const { translations: recovered = new Map(), unpairedTarget = 0, oldKeys = new Set(), rejectedKeys = new Set() } = kind === 'mdx' && old.text !== null ? recoverTranslations({
+        file: target, locale, oldEnglishPath: source, oldEnglish: old.text, target: targetText, messages: pageMessages,
+      }) : {};
       const pending = [];
       const reused = {};
       const reasons = { missing: 0, changed: 0, unaligned: 0, english: 0, unpaired: 0, render: 0 };

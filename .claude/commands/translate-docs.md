@@ -28,6 +28,9 @@ translate docs yourself in this session. It works in its own worktree
    When `app_messages_parked.count` in the script's output is above 0, also on a run
    with nothing to translate, the report and the fd-note give the count and every file
    in `app_messages_parked.files` by name: those pages stay stale until someone acts.
+   When the output has an `app texts: refreshed` or `app texts: NOT refreshed` line, the
+   report and the fd-note quote it. After a refresh the existing pages may still carry
+   the older texts; `node scripts/build-app-messages.js --report` lists them.
 4. On a non-zero exit, show the last 30 lines of output and the packet logs in
    `.claude/worktrees/docs-translate/.translate/logs/`. Do not rerun more than once.
    When a review failed, the non-zero exit comes after the PR was published; report

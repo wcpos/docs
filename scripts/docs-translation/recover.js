@@ -1,5 +1,6 @@
 const { parseDocsMdxUnits } = require('./mdx-units');
 const { validateDocsMdxStructure, validateProtectedTermsInText } = require('./docs-qa');
+const { quotedMessages, sameMessage, withoutQuotedMessages } = require('./app-messages');
 
 const STRUCTURAL_ISSUE_CODES = new Set([
   'code_block_changed', 'import_changed', 'link_url_changed', 'inline_code_changed',
@@ -176,13 +177,21 @@ function sourceNumbersKept(source, translation, locale) {
   });
 }
 
-function pairLooksRight({ source, translation, locale, file }) {
+// apply.js and recover.js share this rule. The app's own text may leave out a product name,
+// so a quoted message whose app text the translation carries does not ask for one.
+function unitIssues({ source, translation, locale, file, messages = {} }) {
+  const carried = quotedMessages(source, messages).filter((message) => sameMessage(translation, messages[message]));
+  return [
+    ...validateProtectedTermsInText(withoutQuotedMessages(source, carried), translation, file),
+    ...validateDocsMdxStructure(source, translation, file, locale).filter((issue) => issue.code !== 'protected_term_removed'),
+  ];
+}
+
+// messages: the app messages of this page's locale; without them a product name is always asked for.
+function pairLooksRight({ source, translation, locale, file, messages }) {
   if (translation.trim() === '') return false;
   if (tableCellCount(source) !== tableCellCount(translation)) return false;
-  const issues = [
-    ...validateDocsMdxStructure(source, translation, file, locale),
-    ...validateProtectedTermsInText(source, translation, file),
-  ];
+  const issues = unitIssues({ source, translation, locale, file, messages });
   if (issues.some((issue) => STRUCTURAL_ISSUE_CODES.has(issue.code))) return false;
   if (!sourceNumbersKept(source, translation, locale)) return false;
   if (source.length >= 40) {
@@ -193,7 +202,7 @@ function pairLooksRight({ source, translation, locale, file }) {
   return true;
 }
 
-function recoverTranslations({ file, locale, oldEnglishPath, oldEnglish, target }) {
+function recoverTranslations({ file, locale, oldEnglishPath, oldEnglish, target, messages }) {
   const oldParsed = parseDocsMdxUnits(oldEnglishPath, oldEnglish);
   const targetParsed = parseDocsMdxUnits(file, target);
   const translations = new Map();
@@ -210,7 +219,7 @@ function recoverTranslations({ file, locale, oldEnglishPath, oldEnglish, target 
     const key = unitKey(oldUnit, source);
     const translation = decodeDocsUnitSource(targetParsed, targetParsed.units[targetIndex]);
     unpairedTarget -= Number(/\p{L}/u.test(translation));
-    if (pairLooksRight({ source, translation, locale, file })) {
+    if (pairLooksRight({ source, translation, locale, file, messages })) {
       if (!translations.has(key)) translations.set(key, translation);
       paired += 1;
     } else {
@@ -226,5 +235,5 @@ function recoverTranslations({ file, locale, oldEnglishPath, oldEnglish, target 
 
 module.exports = {
   decodeDocsUnitSource, unitKey, unitFingerprint, alignUnits, pairLooksRight, tableCellCount,
-  recoverTranslations, STRUCTURAL_ISSUE_CODES, CJK_LOCALES, isArabicDroppableNumber, sourceNumbersKept,
+  recoverTranslations, STRUCTURAL_ISSUE_CODES, CJK_LOCALES, isArabicDroppableNumber, sourceNumbersKept, unitIssues,
 };

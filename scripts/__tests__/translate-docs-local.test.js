@@ -17,7 +17,9 @@ const models = result => result.calls.filter(c => ['codex', 'claude'].includes(c
 const body = () => fs.readFileSync(path.join(wt, '.translate/pr-body.md'), 'utf8');
 const pr = { number: 42, headRefName: 'docs-translate/existing', url: 'https://example.test/pr/42', isCrossRepository: false };
 const gates = ['validate-frontmatter.js', 'check-translation-completeness.js', 'check-translation-safety.js'];
+const APP_MESSAGES = 'scripts/docs-translation/app-messages.json';
 function run(config = {}, args = [], overrides = {}) {
+  fs.writeFileSync(path.join(wt, APP_MESSAGES), JSON.stringify({ tag: config.tag ?? '2026.12.7' }));
   fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify(config));
   fs.writeFileSync(callsFile, '');
   fs.writeFileSync(path.join(root, 'executions.txt'), '');
@@ -77,6 +79,16 @@ if (tool === 'git') {
   if (args.includes('diff')) console.log(JSON.parse(fs.readFileSync('.translate/accepted')).join('\n'));
   if (args.includes('merge') && !args.includes('--abort') && config.conflict) process.exit(1);
 } else if (tool === 'gh') {
+  if (args[0] === 'release') {
+    if (config.releasesFail) process.exit(1);
+    const tags = cp.spawnSync('jq', ['-r', args[args.indexOf('--jq') + 1]], { input: JSON.stringify((config.releases || ['v2.0.7']).map(tagName => ({ tagName }))), encoding: 'utf8' });
+    process.stdout.write(tags.stdout);
+    process.exit(tags.status);
+  }
+  if (args[0] === 'api') {
+    if (config.versionFails) process.exit(1);
+    console.log(JSON.stringify({ version: config.version || '2026.12.7' }));
+  }
   if (args[1] === 'list') {
     const filtered = cp.spawnSync('jq', [args[args.indexOf('--jq') + 1]], { input: JSON.stringify(config.prs || (config.pr ? [config.pr] : [])), encoding: 'utf8' });
     process.stdout.write(filtered.stdout);
@@ -117,6 +129,8 @@ if (tool === 'git') {
     fs.writeFileSync('.translate/report.md', 'REPORT\n');
     if (files.length || config.record) fs.writeFileSync('.translate/accepted', JSON.stringify([...files, 'i18n/en/code.json', 'i18n/translation-state.json']));
     console.log(JSON.stringify(report));
+  } else if (args[0] === 'scripts/build-app-messages.js') {
+    process.exit(config.buildFails ? 1 : 0);
   } else if (args[0] === 'scripts/sync-translations.js') {
     process.exit(0);
   } else if (['scripts/validate-frontmatter.js', 'scripts/check-translation-completeness.js', 'scripts/check-translation-safety.js'].includes(args[0])) {
@@ -258,6 +272,67 @@ it('cleans orphan translations immediately after English regeneration', () => {
   const regeneration = result.calls.findIndex(c => isCall(c, 'pnpm', 'write-translations'));
   assert.deepEqual(result.calls[regeneration + 1].args, ['scripts/sync-translations.js', '--clean']);
   assert.equal(result.calls[regeneration + 1].tool, 'node');
+});
+
+const appTexts = result => ({
+  lines: result.stdout.split('\n').filter(line => line.includes('app texts: ')).map(line => line.replace('[translate-docs-local] ', '')),
+  builds: result.calls.filter(c => isCall(c, 'node', 'scripts/build-app-messages.js')).map(c => c.args[1]),
+  staged: result.calls.some(c => isCall(c, 'git', 'add', APP_MESSAGES)),
+  body: body().split('\n').filter(line => line.includes('app texts')),
+});
+
+it('refreshes the app texts to a newer released app before the worklist, staged and named in the PR body', () => {
+  const result = run({ releases: ['v2.1.1'], version: '2027.1.3' });
+  assert.equal(result.status, 0, result.stderr);
+  const line = 'app texts: refreshed from 2026.12.7 to 2027.1.3 (app v2.1.1)';
+  assert.deepEqual(appTexts(result), { lines: [line], builds: ['2027.1.3'], staged: true, body: [line] });
+  assert.ok(body().includes('\n\n' + line + '\n\nREPORT\n'), body());
+  const at = (...call) => result.calls.findIndex(c => isCall(c, ...call));
+  const sequence = [at('node', 'scripts/sync-translations.js'), at('node', 'scripts/build-app-messages.js'), at('git', 'add', APP_MESSAGES), at('node', 'scripts/docs-translation/worklist.js')];
+  assert.deepEqual(sequence, [...sequence].sort((a, b) => a - b));
+  assert.deepEqual(result.calls[sequence[2]].args, ['add', APP_MESSAGES]);
+  assert.deepEqual(result.calls.find(c => isCall(c, 'gh', 'release')).args.slice(0, -1), ['release', 'list', '-R', 'wcpos/monorepo', '--exclude-drafts', '--exclude-pre-releases', '--limit', '100', '--json', 'tagName', '--jq']);
+  assert.deepEqual(result.calls.find(c => isCall(c, 'gh', 'api')).args, ['api', '-H', 'Accept: application/vnd.github.raw+json',
+    'repos/wcpos/monorepo/contents/packages/core/src/contexts/translations/translation-version.json?ref=refs/tags/v2.1.1']);
+});
+
+it.each([
+  ['2026.12.7', '2026.12.7', '2026.12.7, as in app v2.0.7'],
+  ['2026.12.7', '2026.12.2', 'kept 2026.12.7; app v2.0.7 has the older 2026.12.2'],
+  ['2026.12.10', '2026.12.7', 'kept 2026.12.10; app v2.0.7 has the older 2026.12.7'],
+])('keeps the app texts of %s when the app has %s', (tag, version, line) => {
+  const result = run({ tag, version });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(appTexts(result), { lines: ['app texts: ' + line], builds: [], staged: false, body: [] });
+});
+
+it('takes the highest v2 release, not the newest one, and compares versions as numbers', () => {
+  const result = run({ releases: ['v1.11.12', 'v2.9.3', 'v2.10.0', 'v2.11.0-beta.1', 'v3.0.0', 'v2.9.2'], version: '2026.12.10' });
+  assert.deepEqual(appTexts(result).lines, ['app texts: refreshed from 2026.12.7 to 2026.12.10 (app v2.10.0)']);
+});
+
+it.each([
+  [{ releasesFail: true }, 'the release list could not be read'],
+  [{ releases: ['v1.11.12', 'e2e-screenshots-1'] }, 'no v2 release found'],
+  [{ versionFails: true }, 'the texts version of app v2.0.7 could not be read'],
+  [{ version: 'next' }, 'app v2.0.7 names no valid texts version'],
+  [{ version: '2027.1.3', buildFails: true }, 'the texts of 2027.1.3 could not be built'],
+])('translates and publishes with the committed app texts after a failed refresh: %j', (config, problem) => {
+  const result = run(config);
+  assert.equal(result.status, 0, result.stderr);
+  const line = `app texts: NOT refreshed (${problem}); using 2026.12.7`;
+  assert.deepEqual(appTexts(result), { lines: [line], builds: config.buildFails ? ['2027.1.3'] : [], staged: false, body: [line] });
+  assert.ok(body().includes('\n\n' + line + '\n\nREPORT\n'), body());
+  assert.equal(result.calls.some(c => isCall(c, 'git', 'checkout', '--', APP_MESSAGES)), Boolean(config.buildFails));
+  assert.equal(models(result).length, 4);
+  assert.ok(result.calls.some(c => isCall(c, 'gh', 'pr', 'create')));
+});
+
+it('leaves the app texts alone on a dry run', () => {
+  const result = run({ version: '2027.1.3' }, ['--dry-run']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).total, 3);
+  assert.ok(!result.calls.some(c => isCall(c, 'gh', 'release') || isCall(c, 'gh', 'api') || isCall(c, 'node', 'scripts/build-app-messages.js')));
 });
 
 it('stages regeneration before models, then discards model edits before failed-state and real apply', () => {
