@@ -25,6 +25,19 @@ describe('sameMessage', () => {
     ['**Cafe\u0301 ferme\u0301**', ['Café fermé'], true],
     ['Dort steht **Zahlung abgelehnt**', ['Karte abgelehnt', 'Zahlung abgelehnt'], true],
     ['Dort steht **Karte wurde abgelehnt.**', ['Karte abgelehnt.', 'Zahlung abgelehnt'], false],
+    ['Dort steht **Die Karte abgelehnt**', ['Karte abgelehnt'], false],
+    ['Dort steht **Karte abgelehnt heute**', ['Karte abgelehnt'], false],
+    ['**Preços inseridos com impostos**', ['Preços inseridos com imposto'], false],
+    ['Ist die Karte abgelehnt, steht dort **Karte wurde abgelehnt**', ['Karte abgelehnt'], false],
+    ['Ist die Karte abgelehnt, steht dort **Karte abgelehnt**', ['Karte abgelehnt'], true],
+    ['Il affiche «\u00a0Carte refusée.\u202f»', ['Carte refusée'], true],
+    ['Dort steht „Karte abgelehnt“', ['Karte abgelehnt'], true],
+    ['「カードを使えません。」と表示されます', ['カードを使えません'], true],
+    ['‘카드가 거부됨’이 표시됩니다', ['카드가 거부됨'], true],
+    ['यहाँ **कार्ड अस्वीकृत।** लिखा है', ['कार्ड अस्वीकृत'], true],
+    ['**L’ordre habituel de la grille**', ['Ordre habituel de la grille'], false],
+    ['**L’article «\u00a0A\u00a0» est vendu**', ['L\'article "A" est vendu'], true],
+    ['**L’article A est vendu**', ['L\'article "A" est vendu'], true],
   ])('%s against %j: %s', (text, wanted, expected) => {
     expect(sameMessage(text, wanted)).toBe(expected);
   });

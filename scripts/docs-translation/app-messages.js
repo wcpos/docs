@@ -4,9 +4,9 @@ const path = require('path');
 const MESSAGES_PATH = 'scripts/docs-translation/app-messages.json';
 
 // Case, quote and apostrophe style, spacing and direction marks may follow the sentence around a message.
-function normalise(text) {
+function normalise(text, doubleQuote = '') {
   return text.normalize('NFC').toLowerCase()
-    .replace(/["“”„«»「」『』]/g, '')
+    .replace(/["“”„«»「」『』]/g, doubleQuote)
     .replace(/[‘’‚‛ʼ′´]/g, "'")
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/\s+/g, ' ').trim();
@@ -14,9 +14,15 @@ function normalise(text) {
 
 const withoutFullStop = text => normalise(text).replace(/[.。।]$/, '').trim();
 
+const withDoubleQuotes = text => normalise(text.replace(/«\s*([^«»]*?)\s*»/g, '«$1»'), '"');
+
+// The message must fill a bold or quoted span: a mere occurrence also passes a longer label, or a
+// reworded quotation when the right words stand in the prose. Marks inside the message may be dropped.
 function sameMessage(text, wanted) {
-  const found = normalise(text);
-  return wanted.some(message => found.includes(withoutFullStop(message)));
+  const found = withDoubleQuotes(text);
+  return wanted.some(message => [withDoubleQuotes(message).replace(/[.。।]$/, '').trim(), withoutFullStop(message)]
+    .some(whole => ['*', '"', "'"].some(mark => ['', '.', '。', '।']
+      .some(stop => found.includes(`${mark}${whole}${stop}${mark}`)))));
 }
 
 const wholeMessages = new WeakMap();
