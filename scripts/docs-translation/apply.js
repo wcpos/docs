@@ -5,6 +5,8 @@ const path = require('path');
 const { parseDocsMdxUnits, applyDocsMdxTranslations } = require('./mdx-units');
 const { parseJsonUnits, applyJsonTranslations } = require('./json-units');
 const { boldLabels, translatedPageLabels } = require('./page-labels');
+const { quotedMessages, sameMessage } = require('./app-messages');
+const { QUARANTINE_AFTER } = require('./worklist');
 const {
   decodeDocsUnitSource, unitKey, STRUCTURAL_ISSUE_CODES, tableCellCount, sourceNumbersKept,
 } = require('./recover');
@@ -52,7 +54,10 @@ function applyResults({ rootDir, plan, results }) {
   const state = readState(rootDir);
   const previousTargets = new Set(Object.keys(state));
   const report = { applied: 0, rejected: 0, warnings: 0, missing: 0,
-    files_written: [], files_incomplete: [], sources_held_back: [], rejected_details: [], warning_details: [] };
+    files_written: [], files_incomplete: [], sources_held_back: [], rejected_details: [], warning_details: [], app_messages_parked: [] };
+  // A parked unit leaves its page stale, so each one that quotes an app message is named.
+  const parked = new Map((plan.quarantined ?? []).filter(item => item.app_messages)
+    .map(({ target, unit, app_messages }) => [`${target} ${unit}`, { target, unit, messages: app_messages }]));
   const candidates = [];
   for (const entry of plan.targets) {
     const { target, source, locale, kind, status, source_blob, pending, reused } = entry;
@@ -110,6 +115,9 @@ function applyResults({ rootDir, plan, results }) {
         const translatedPlaceholders = (text.match(/\{[^{}]*\}/g) ?? []).sort();
         if (JSON.stringify(sourcePlaceholders) !== JSON.stringify(translatedPlaceholders)) reasons.push('placeholders');
       }
+      const appMessages = kind === 'mdx' ? quotedMessages(decoded, entry.app_messages ?? {}) : [];
+      const reworded = appMessages.filter(message => !sameMessage(text, entry.app_messages[message]));
+      reasons.push(...reworded.map(message => `app_message_reworded (${message})`));
       if (!(kind === 'json' && decoded.includes('|'))) {
         if (!sourceNumbersKept(decoded, text, locale)) reasons.push('numbers');
       }
@@ -120,6 +128,9 @@ function applyResults({ rootDir, plan, results }) {
       if (reasons.length) {
         report.rejected += 1;
         report.rejected_details.push({ target, unit: id, reason: reasons.join(', ') });
+        if (reworded.length && saved.attempts[keys[index]] >= QUARANTINE_AFTER) {
+          parked.set(`${target} ${id}`, { target, unit: id, messages: appMessages });
+        }
         continue;
       }
       const codes = [...new Set(issues.filter(issue => !STRUCTURAL_ISSUE_CODES.has(issue.code)).map(issue => issue.code))];
@@ -210,6 +221,8 @@ function applyResults({ rootDir, plan, results }) {
       && !Object.keys(saved.attempts ?? {}).length) delete state[target];
   }
   report.files_written = writes.map(write => write.path);
+  report.app_messages_parked = [...parked.values()].sort((a, b) => (a.target === b.target
+    ? Number(a.unit.slice(1)) - Number(b.unit.slice(1)) : a.target < b.target ? -1 : 1));
   return { writes, state, report };
 }
 
@@ -270,6 +283,9 @@ function runCli(argv) {
     ...report.warning_details.slice(0, 50).map(item => `| ${item.target} | ${item.unit} | ${item.codes.join(', ')} |`),
     '', '## Quarantined units', '', '| Target | Unit | Attempts | English |', '| --- | --- | --- | --- |',
     ...(plan.quarantined ?? []).slice(0, 50).map(item => `| ${item.target} | ${item.unit} | ${item.attempts} | ${item.source.slice(0, 120).replaceAll('|', '\\|').replaceAll('\n', ' ')} |`),
+    '', '## Parked units that quote an app message', '', '| Target | Unit | Message |', '| --- | --- | --- |',
+    ...report.app_messages_parked.flatMap(item => item.messages
+      .map(message => `| ${item.target} | ${item.unit} | ${message.replaceAll('|', '\\|').replaceAll('\n', ' ')} |`)),
     '', '## Held (English unchanged, units unaligned)', '', '| Target | Unaligned |', '| --- | --- |',
     ...(plan.held_unaligned ?? []).slice(0, 50).map(item => `| ${item.target} | ${item.unaligned} |`),
     '', '## Held-back sources', '', ...report.sources_held_back.map(source => `- ${source}`), '',
@@ -278,7 +294,9 @@ function runCli(argv) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, content);
   }
-  process.stdout.write(JSON.stringify({ applied, rejected, warnings, missing, files: writes.length, incomplete: report.files_incomplete.length }) + '\n');
+  const parked = report.app_messages_parked;
+  process.stdout.write(JSON.stringify({ applied, rejected, warnings, missing, files: writes.length, incomplete: report.files_incomplete.length,
+    app_messages_parked: { count: parked.length, files: [...new Set(parked.map(item => item.target))] } }) + '\n');
 }
 
 if (require.main === module) {

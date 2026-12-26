@@ -7,6 +7,7 @@ const { parseDocsMdxUnits } = require('./mdx-units');
 const { decodeDocsUnitSource, unitKey, recoverTranslations } = require('./recover');
 const { parseJsonUnits } = require('./json-units');
 const { boldLabels, translatedPageLabels } = require('./page-labels');
+const { quotedMessages, readMessages, messagesForLocale, describesCurrentApp } = require('./app-messages');
 const { readState, unitHash, attemptKeys } = require('./state');
 const { findRenderIssues } = require('./render-check');
 const {
@@ -71,6 +72,9 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
     ...walkJson('i18n/en'),
   ].filter(file => !exclude.test(file)).sort();
   const selectedLocales = LOCALES.filter(locale => locales.includes(locale));
+  const glossary = JSON.parse(fs.readFileSync(path.join(rootDir, 'scripts/docs-translation/glossary.json'), 'utf8'));
+  const messages = readMessages(rootDir);
+  const localeMessages = Object.fromEntries(selectedLocales.map(locale => [locale, messagesForLocale(messages, locale, glossary)]));
   const groups = [];
   const plan = { targets: [], quarantined: [], held_unaligned: [] };
   const summary = {
@@ -120,6 +124,7 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
       const { translations: recovered = new Map(), unpairedTarget = 0, oldKeys = new Set(), rejectedKeys = new Set() } = kind === 'mdx' && old.text !== null ? recoverTranslations({
         file: target, locale, oldEnglishPath: source, oldEnglish: old.text, target: targetText,
       }) : {};
+      const pageMessages = describesCurrentApp(source) ? localeMessages[locale] : {};
       const pending = [];
       const reused = {};
       const reasons = { missing: 0, changed: 0, unaligned: 0, english: 0, unpaired: 0, render: 0 };
@@ -129,7 +134,9 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
         const hash = unitHash(key);
         const attempts = saved.attempts?.[attemptKeyList[position]] ?? 0;
         if (attempts >= QUARANTINE_AFTER && !retryQuarantined) {
-          plan.quarantined.push({ target, unit: `u${unit.index}`, source: unit.source, attempts });
+          const quoted = quotedMessages(unit.source, pageMessages);
+          plan.quarantined.push({ target, unit: `u${unit.index}`, source: unit.source, attempts,
+            ...(quoted.length ? { app_messages: quoted } : {}) });
           quarantined += 1;
           summary.quarantined += 1;
           continue;
@@ -182,6 +189,8 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
       }
       const entry = { target, source, locale, kind, status, source_blob: currentBlob, pending };
       if (status !== 'record') entry.reused = reused;
+      const quoted = pending.flatMap(index => quotedMessages(units[index].source, pageMessages));
+      if (quoted.length) entry.app_messages = Object.fromEntries(quoted.map(message => [message, pageMessages[message]]));
       entry.reasons = reasons;
       if (status === 'translate') {
         const priority = kind === 'json' ? 0 : reasons.unpaired ? 4 : reasons.changed || reasons.unaligned ? 1 : reasons.missing ? 3 : 2;
@@ -223,7 +232,6 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
     }
   }
 
-  const glossary = JSON.parse(fs.readFileSync(path.join(rootDir, 'scripts/docs-translation/glossary.json'), 'utf8'));
   const packets = [];
   for (const locale of selectedLocales) {
     let packet;
@@ -256,6 +264,7 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
         source_path: entry.source, existing_translation: exists ? entry.target : null,
         kind: entry.kind,
         ...(pageLabels.size ? { page_labels: Object.fromEntries(pageLabels) } : {}),
+        ...(entry.app_messages ? { app_messages: entry.app_messages } : {}),
         units: packetUnits,
       };
       packet.counts.units += units.length;

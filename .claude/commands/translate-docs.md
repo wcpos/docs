@@ -25,6 +25,9 @@ translate docs yourself in this session. It works in its own worktree
 3. Report back with the PR URL, the applied/rejected/warning counts from the script's
    output, and any rejected units. Rejected units stay untranslated and are
    retried on the next run.
+   When `app_messages_parked.count` in the script's output is above 0, also on a run
+   with nothing to translate, the report and the fd-note give the count and every file
+   in `app_messages_parked.files` by name: those pages stay stale until someone acts.
 4. On a non-zero exit, show the last 30 lines of output and the packet logs in
    `.claude/worktrees/docs-translate/.translate/logs/`. Do not rerun more than once.
    When a review failed, the non-zero exit comes after the PR was published; report
