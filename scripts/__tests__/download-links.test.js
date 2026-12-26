@@ -50,7 +50,7 @@ describe('Desktop download links', () => {
     const missingPages = pages.filter((filePath) => {
       const expectedUrl = filePath.includes('version-1.x') ? `${linuxUrl}/${last1xVersion}` : linuxUrl;
 
-      return !extractLinkTargets(readProjectFile(filePath)).includes(expectedUrl);
+      return !extractLinkTargets(readProjectFile(filePath)).some((target) => target === expectedUrl);
     });
 
     expect(pages).toHaveLength(26);
