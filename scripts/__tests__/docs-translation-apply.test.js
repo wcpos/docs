@@ -82,7 +82,7 @@ describe('applyResults MDX', () => {
     expect(output.writes).toEqual([{ path: TARGET, content: GERMAN }]);
     expect(output.state[TARGET]).toEqual({ source: 'new-blob' });
     expect(output.report).toEqual({ applied: 6, rejected: 0, warnings: 0, missing: 0,
-      files_written: [TARGET], files_incomplete: [], sources_held_back: [], rejected_details: [], warning_details: [] });
+      files_written: [TARGET], files_incomplete: [], sources_held_back: [], rejected_details: [], warning_details: [], app_messages_parked: [] });
     expect(validateFrontmatter(output.writes[0].content).valid).toBe(true);
     expect(findUntranslatedProps(ENGLISH, GERMAN)).toEqual([]);
     expect(findLeftoverProse(ENGLISH, GERMAN)).toEqual([]);
@@ -617,6 +617,75 @@ describe('failedAttemptsState', () => {
   });
 });
 
+describe('quoted app messages', () => {
+  const MESSAGE = 'Your store changed this order';
+  const QUOTING = `The screen says **${MESSAGE}.**`;
+  const REWORDED = 'Auf dem Bildschirm steht **Ihr Shop hat die Bestellung angepasst.**';
+  const app_messages = { [MESSAGE]: ['Diese Bestellung wurde im Shop geändert', 'Ihr Shop hat diese Bestellung geändert.'] };
+  const applyUnits = (units, entry = {}) => {
+    write(SOURCE, units.map(([english]) => english).join('\n\n') + '\n');
+    siblings();
+    return apply({ ...ENTRY, pending: units.map((_, index) => index), app_messages, ...entry }, [result(units.map(([, german]) => german))]).report;
+  };
+
+  it.each([
+    'Auf dem Bildschirm steht **Ihr Shop hat diese Bestellung geändert.**',
+    'Auf dem Bildschirm steht **Diese Bestellung wurde im Shop geändert**.',
+    'Auf dem Bildschirm steht **„ihr Shop hat diese Bestellung geändert“**.',
+  ])('accepts the app text: %s', german => {
+    expect(applyUnits([[QUOTING, german]])).toMatchObject({ applied: 1, rejected: 0 });
+  });
+
+  it('rejects a reworded message, but not one in plain prose or one the plan does not name', () => {
+    const rejected = [{ target: TARGET, unit: 'u0', reason: `app_message_reworded (${MESSAGE})` }];
+    const prose = [`Check whether ${MESSAGE.toLowerCase()}.`, 'Prüfen Sie, ob der Shop die Bestellung angepasst hat.'];
+    expect(applyUnits([[QUOTING, REWORDED], prose])).toMatchObject({ applied: 1, rejected_details: rejected });
+    expect(applyUnits([[QUOTING, REWORDED]], { app_messages: undefined })).toMatchObject({ applied: 1, rejected: 0 });
+  });
+
+  it('does not check a reused unit', () => {
+    const exact = 'Dort steht **Ihr Shop hat diese Bestellung geändert.**';
+    expect(applyUnits([[QUOTING, REWORDED], [`It says **${MESSAGE}.**`, exact]], { pending: [1], reused: { 0: REWORDED } }))
+      .toMatchObject({ applied: 1, rejected: 0, files_written: [TARGET] });
+  });
+
+  const EXACT = 'Dort steht **Ihr Shop hat diese Bestellung geändert.**';
+  const IMAGE = ['<Image alt="Receipt preview" />', 'Receipt preview'];
+  it.each([
+    ['rejected for another reason', 1, EXACT, [], { applied: 0, rejected_details: [{ target: TARGET, unit: 'u0', reason: 'numbers' }] }, true],
+    ['missing from the results', 1, undefined, [], { missing: 1, rejected: 0 }, true],
+    ['accepted in a rejected file', 1, `${EXACT} 3`, [IMAGE],
+      { applied: 2, rejected_details: [{ target: TARGET, unit: null, reason: expect.stringContaining('untranslated_props') }] }, true],
+    ['accepted', 1, `${EXACT} 3`, [], { applied: 1, rejected: 0 }, false],
+    ['rejected with an attempt left', 2, REWORDED, [], { applied: 0, rejected: 1 }, false],
+  ])('a unit %s is named only if it parks in this run', (_name, left, german, others, report, named) => {
+    const english = `${QUOTING} 3`;
+    writeState(rootDir, { [TARGET]: { attempts: { [mdxHash(0, `${english}\n`)]: QUARANTINE_AFTER - left } } });
+    expect(applyUnits([[english, german], ...others])).toMatchObject({ ...report,
+      app_messages_parked: named ? [{ target: TARGET, unit: 'u0', messages: [MESSAGE] }] : [] });
+  });
+
+  it('names every parked unit that quotes a message in stdout, the report and report.md', () => {
+    const other = sourceToTranslatedPath(SOURCE, 'ar');
+    const parked = (target, unit, messages) => ({ target, unit, source: QUOTING, attempts: 3, ...(messages && { app_messages: messages }) });
+    write(SOURCE, `${QUOTING}\n\nIt says **${MESSAGE}.**\n`);
+    writeState(rootDir, { [TARGET]: { attempts: { [mdxHash(0, read(SOURCE))]: QUARANTINE_AFTER - 1 } } });
+    write('plan.json', { targets: [{ ...ENTRY, pending: [0, 1], app_messages }], quarantined: [
+      parked(TARGET, 'u10', [MESSAGE]), parked(TARGET, 'u9', [MESSAGE]), parked(TARGET, 'u8'), parked(other, 'u4', [MESSAGE]),
+    ] });
+    write('results/de.json', result([REWORDED, REWORDED]));
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    runCli(['--root', rootDir, '--plan', path.join(rootDir, 'plan.json'), '--results', path.join(rootDir, 'results'),
+      '--report', path.join(rootDir, 'report.json'), '--report-md', path.join(rootDir, 'report.md')]);
+    const expected = [[other, 'u4'], [TARGET, 'u0'], [TARGET, 'u9'], [TARGET, 'u10']];
+    expect(JSON.parse(read('report.json'))).toMatchObject({ rejected: 2,
+      app_messages_parked: expected.map(([target, unit]) => ({ target, unit, messages: [MESSAGE] })) });
+    expect(JSON.parse(stdout.mock.calls[0][0]).app_messages_parked).toEqual({ count: 4, files: [other, TARGET] });
+    expect(read('report.md')).toContain(['## Parked units that quote an app message', '', '| Target | Unit | Message |', '| --- | --- | --- |',
+      ...expected.map(([target, unit]) => `| ${target} | ${unit} | ${MESSAGE} |`), '', '## Held'].join('\n'));
+  });
+});
+
 describe('apply CLI', () => {
   it('writes only the serialized failed-state without results or reports and prints nothing', () => {
     write(TARGET, GERMAN);
@@ -651,7 +720,8 @@ describe('apply CLI', () => {
     expect(JSON.parse(read('reports/result.json')).files_written).toEqual([TARGET]);
     expect(read('reports/result.md')).toContain('| de | 1 |');
     expect(stdout).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(stdout.mock.calls[0][0])).toEqual({ applied: 6, rejected: 0, warnings: 0, missing: 0, files: 1, incomplete: 0 });
+    expect(JSON.parse(stdout.mock.calls[0][0])).toEqual({ applied: 6, rejected: 0, warnings: 0, missing: 0, files: 1, incomplete: 0,
+      app_messages_parked: { count: 0, files: [] } });
   });
 
   it('treats missing result files as missing units', () => {

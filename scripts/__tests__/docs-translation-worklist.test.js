@@ -363,6 +363,57 @@ describe('unaligned units', () => {
   });
 });
 
+describe('app messages', () => {
+  const V2 = 'versioned_docs/version-2.x/guide.mdx';
+  const V2_TARGET = sourceToTranslatedPath(V2, 'de');
+  const quoting = 'The app says **Your store changed this order.**';
+  const pinned = 'The app says “Print the last receipt”.';
+  const untranslated = 'The app says "Open the cash drawer".';
+  const app_messages = { 'Your store changed this order': ['Ihr Shop hat diese Bestellung geändert.'] };
+  beforeEach(() => {
+    write('scripts/docs-translation/glossary.json', { de: { 'Print the last receipt': 'Letzten Beleg drucken' } });
+    write('scripts/docs-translation/app-messages.json', { tag: '1.2.3', messages: {
+      'Open the cash drawer': { fr: ['Ouvrir le tiroir-caisse'] },
+      'Print the last receipt': { de: ['Den letzten Beleg drucken'] },
+      'Remove the empty table': { de: ['Den leeren Tisch entfernen'] },
+      'Your store changed this order': { de: ['Ihr Shop hat diese Bestellung geändert.'], fr: ['Votre boutique a modifié cette commande'] },
+    } });
+  });
+
+  it('names the same messages in packet and plan, without glossary keys and untranslated ones', () => {
+    addDoc(V2, [quoting, pinned, untranslated].join('\n\n'), null);
+    commitFixtures();
+    const { packets, plan } = schedule();
+    expect(plan.targets[0]).toMatchObject({ target: V2_TARGET, pending: [0, 1, 2] });
+    expect(plan.targets[0].app_messages).toEqual(app_messages);
+    expect(packets[0].files[V2_TARGET].app_messages).toEqual(app_messages);
+  });
+
+  it('leaves out version-1.x pages and messages quoted only in reused units', () => {
+    addDoc(DOC, quoting, null);
+    addDoc(V2, `${quoting}\n\n${PARAGRAPH}\n`, `Die App sagt **Bestellung angepasst.**\n\n${REUSED[3]}\n`);
+    commitFixtures();
+    write(V2, `${quoting}\n\n${EDITED}\n`);
+    const { packets, plan } = schedule();
+    expect(plan.targets.map(entry => [entry.target, entry.pending])).toEqual([[TARGET, [0]], [V2_TARGET, [1]]]);
+    for (const { target, ...entry } of plan.targets) {
+      expect(entry).not.toHaveProperty('app_messages');
+      expect(packets[0].files[target]).not.toHaveProperty('app_messages');
+    }
+  });
+
+  it('names the messages of a parked unit, and only of one that quotes any', () => {
+    addDoc(V2, [quoting, pinned].join('\n\n'), null);
+    commitFixtures();
+    const attempts = Object.fromEntries([quoting, pinned].map(source => [unitHash(['paragraph', '', '', source].join('\0')), 3]));
+    writeState(rootDir, { [V2_TARGET]: { attempts } });
+    expect(schedule().plan.quarantined).toEqual([
+      { target: V2_TARGET, unit: 'u0', source: quoting, attempts: 3, app_messages: Object.keys(app_messages) },
+      { target: V2_TARGET, unit: 'u1', source: pinned, attempts: 3 },
+    ]);
+  });
+});
+
 describe('quarantine', () => {
   it.each(['mdx', 'json'])('excludes quarantined %s units from pending, reuse, packets, and budget', kind => {
     const source = kind === 'mdx' ? DOC : JSON_SOURCE;

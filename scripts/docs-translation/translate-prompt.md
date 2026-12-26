@@ -23,7 +23,7 @@ pages. Your only job is to write excellent translations into the results files.
 
 Each line at the end reads `- <work packet> -> <results file>`. A packet contains
 `locale`, `locale_name`, `locale_notes`, `glossary` and
-`files["<target path>"] = { source_path, existing_translation, kind, page_labels?, units }`,
+`files["<target path>"] = { source_path, existing_translation, kind, page_labels?, app_messages?, units }`,
 where `units["u<n>"] = { type, source, key?, attr?, description? }`:
 
 | `type` | What `source` is | Write |
@@ -38,8 +38,15 @@ where `units["u<n>"] = { type, source, key?, attr?, description? }`:
 When present, `page_labels` lists bold labels in this file's units that the page already
 shows translated. Each value gives an English passage from the page and its current
 translation. Find the label's name in that translation and use exactly that name in
-your units, unless the glossary pins another one. A unit that leaves such a label in
-English is rejected.
+your units, unless the glossary or `app_messages` gives another one. A unit that leaves
+such a label in English is rejected.
+
+When present, `app_messages` lists messages of the app that this file's units quote, each
+with the text the app shows in your locale. Where a unit quotes one, use that text exactly,
+inside the same bold or quotation marks, and adjust only the words around it. Where several
+texts are listed, take the one that fits the screen the page describes. This also holds when
+`page_labels` or the existing translation words the message differently. A unit that rewords
+the message is rejected.
 
 ## Results file
 
@@ -90,9 +97,10 @@ Write exactly one JSON file per packet at the given results path:
   English. Place each code span by its meaning, not its English position, then
   back-translate the sentence to check which value the reader is told to use.
 - A **bolded** name of a button, tab or field is a UI label. Use the pinned glossary
-  value, else the name shown in `page_labels`, else the label the existing translation
-  uses. The same English word can be two elements with different labels (the POS
-  **Checkout** button vs. the WP-Admin **Checkout** tab): match the element, not the word.
+  value, else the text in `app_messages`, else the name shown in `page_labels`, else the
+  label the existing translation uses. The same English word can be two elements with
+  different labels (the POS **Checkout** button vs. the WP-Admin **Checkout** tab): match
+  the element, not the word.
 - In ja, ko and zh-CN, put a space after a closing `**` that follows full-width
   punctuation (。：？！）」) when text comes straight after it (`**标签。** 正文`), and a
   space before an opening `**` that follows a letter and comes before punctuation

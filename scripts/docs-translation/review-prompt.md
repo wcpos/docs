@@ -23,7 +23,7 @@ Check each translation:
    the locale notes; the same terms and UI labels the existing translation uses for the
    same things; pinned glossary labels for bolded UI elements; order-status names from the
    glossary. Each label listed in the file's `page_labels` uses the name shown there,
-   unless the glossary pins another one, and is not left in English.
+   unless the glossary or `app_messages` gives another one, and is not left in English.
 3. **Naturalness.** Native documentation prose for that locale, not English word order;
    correct grammar, punctuation and capitalization for the locale.
 4. **Domain.** POS senses are right (a receipt is a till receipt, not an invoice; a store
@@ -32,6 +32,11 @@ Check each translation:
    admin.
 5. **Mechanics.** Markup matches the English unit: same inline Markdown and JSX, same
    table cell count, same line count, no added quotes or escaping.
+
+When a file has `app_messages`, check each message its units quote: the translation must
+have the listed text exactly, inside the same bold or quotation marks, with only the words
+around it adjusted. Where several texts are listed, it must be the one that fits the screen
+the page describes. Do not improve the app's wording: a unit that rewords it is rejected.
 
 **How to write files.** Create or edit each results file directly with your file-editing tool (for Codex, `apply_patch`). Do not write them through shell heredocs, `python -c` or other scripts: non-Latin text (Arabic, Hindi, CJK…) breaks shell encodings. If a write fails, retry another way. Never finish with a results file unwritten. This is a translation task, not a code change, so no STATUS report is needed.
 
