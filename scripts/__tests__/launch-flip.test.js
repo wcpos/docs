@@ -207,6 +207,22 @@ describe('root URLs of moved 2.x pages redirect to their new path', () => {
   });
 });
 
+// The stale 1.x copy missed the Pro check for card terminal extensions.
+// The 1.11.10 plugin card may still open this address.
+describe('the 1.x upgrade address leads to the one maintained guide', () => {
+  it.each(locales)('in %s, redirects permanently in one hop', (locale) => {
+    const from = served('/getting-started/upgrading-to-2', locale, '/1.x');
+    const hit = redirectFor(from);
+    expect(hit, `${from} has no redirect`).not.toBeNull();
+    expect(hit.destination).toBe(served('/getting-started/upgrade-2-0', locale));
+    expect(redirects.find((rule) => rule.source === hit.source)).toMatchObject({
+      permanent: true,
+    });
+    expect(redirectFor(hit.destination)).toBeNull();
+    expect(routes2.has('/getting-started/upgrade-2-0')).toBe(true);
+  });
+});
+
 describe('no redirect takes a live page off the site', () => {
   it.each(locales)(
     'in %s, no 2.x root route or /1.x route matches a redirect',
