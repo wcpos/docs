@@ -160,7 +160,6 @@ describe('the launch flip config', () => {
 
   it('has 1.x-only pages to redirect (the legacy error codes, at least)', () => {
     expect(oneOnly).toContain('/error-codes/API01001');
-    expect(oneOnly).toContain('/getting-started/testing-the-beta');
   });
 });
 
@@ -209,17 +208,23 @@ describe('root URLs of moved 2.x pages redirect to their new path', () => {
 
 // The stale 1.x copy missed the Pro check for card terminal extensions.
 // The 1.11.10 plugin card may still open this address.
-describe('the 1.x upgrade address leads to the one maintained guide', () => {
-  it.each(locales)('in %s, redirects permanently in one hop', (locale) => {
-    const from = served('/getting-started/upgrading-to-2', locale, '/1.x');
-    const hit = redirectFor(from);
-    expect(hit, `${from} has no redirect`).not.toBeNull();
-    expect(hit.destination).toBe(served('/getting-started/upgrade-2-0', locale));
-    expect(redirects.find((rule) => rule.source === hit.source)).toMatchObject({
-      permanent: true,
-    });
-    expect(redirectFor(hit.destination)).toBeNull();
-    expect(routes2.has('/getting-started/upgrade-2-0')).toBe(true);
+// The 2.0 beta announcements and the wcpos.com beta card linked the root beta address.
+describe('the old upgrade and beta addresses lead to the one maintained guide', () => {
+  it.each(locales)('in %s, each redirects permanently in one hop', (locale) => {
+    for (const from of [
+      served('/getting-started/upgrading-to-2', locale, '/1.x'),
+      served('/getting-started/testing-the-beta', locale, '/1.x'),
+      served('/getting-started/testing-the-beta', locale),
+    ]) {
+      const hit = redirectFor(from);
+      expect(hit, `${from} has no redirect`).not.toBeNull();
+      expect(hit.destination, from).toBe(served('/getting-started/upgrade-2-0', locale));
+      expect(redirects.find((rule) => rule.source === hit.source), from).toMatchObject({
+        permanent: true,
+      });
+      expect(redirectFor(hit.destination), from).toBeNull();
+      expect(routes2.has('/getting-started/upgrade-2-0'), from).toBe(true);
+    }
   });
 });
 
