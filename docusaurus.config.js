@@ -144,7 +144,6 @@ module.exports = {
         {
           type: 'docsVersionDropdown',
           position: 'right',
-          // dropdownItemsAfter: [{ to: '/versions', label: 'All versions' }],
           dropdownActiveClassDisabled: true,
         },
         {
@@ -359,6 +358,9 @@ module.exports = {
         },
         sitemap: {
           lastmod: 'date',
+          // The search page is noindex but the plugin still lists it. Exact paths,
+          // so docs pages with "search" in their address stay in.
+          ignorePatterns: LOCALES.map((locale) => (locale === 'en' ? '/search' : `/${locale}/search`)),
         },
         // Analytics: PostHog (self-hosted) via ./src/analytics/posthog.js,
         // replacing Google Analytics. See plans/2026-06-16-posthog-docs-analytics.md.
