@@ -228,6 +228,25 @@ describe('the old upgrade and beta addresses lead to the one maintained guide', 
   });
 });
 
+// /versions was a 2023 placeholder page whose whole body was the word "Versions".
+describe('the old versions address leads to the previous versions page', () => {
+  it.each(locales)('in %s, it redirects permanently in one hop', (locale) => {
+    const from = served('/versions', locale);
+    const hit = redirectFor(from);
+    expect(hit, `${from} has no redirect`).not.toBeNull();
+    expect(hit.destination, from).toBe(served('/releases/previous-versions', locale));
+    expect(redirects.find((rule) => rule.source === hit.source), from).toMatchObject({
+      permanent: true,
+    });
+    expect(redirectFor(hit.destination), from).toBeNull();
+    expect(routes2.has('/releases/previous-versions'), from).toBe(true);
+  });
+
+  it('has no page left at the old address', () => {
+    expect(fs.existsSync(path.join(root, 'src/pages/versions.mdx'))).toBe(false);
+  });
+});
+
 describe('no redirect takes a live page off the site', () => {
   it.each(locales)(
     'in %s, no 2.x root route or /1.x route matches a redirect',

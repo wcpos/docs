@@ -1,4 +1,7 @@
+const { createRequire } = require('module');
 const config = require('../../docusaurus.config.js');
+// The sitemap plugin's own matcher. It is not a direct dependency, so resolve it through core.
+const { createMatcher } = createRequire(require.resolve('@docusaurus/core/package.json'))('@docusaurus/utils');
 
 describe('git-backed sitemap freshness', () => {
   const preset = config.presets.find(
@@ -14,6 +17,19 @@ describe('git-backed sitemap freshness', () => {
     expect(preset.sitemap.lastmod).toBe('date');
     // 1.x stays indexed at /1.x for merchants who cannot upgrade yet.
     expect(preset.sitemap.ignorePatterns || []).not.toContain('/1.x/**');
+  });
+
+  it.each(config.i18n.locales)('in %s, leaves out the search page and keeps the docs pages', (locale) => {
+    const ignored = createMatcher(preset.sitemap.ignorePatterns || []);
+    const prefix = locale === config.i18n.defaultLocale ? '' : `/${locale}`;
+    expect(ignored(`${prefix}/search`)).toBe(true);
+    for (const route of [
+      '/sell/find-products/search-products',
+      '/developers/search-matching',
+      '/releases/previous-versions',
+    ]) {
+      expect(ignored(`${prefix}${route}`), `${prefix}${route}`).toBe(false);
+    }
   });
 });
 
