@@ -344,7 +344,7 @@ module.exports = {
           // yet: 2.0 needs WooCommerce 9.0 or later (wcpos/roadmap#367). Its
           // banner is src/theme/DocVersionBanner. 0.4.x is no longer built; its
           // source stays in git and vercel.json sends /0.4.x/* to the root. Pages
-          // only 1.x has (legacy error codes, the beta guide) redirect from the
+          // only 1.x has (the legacy error codes) redirect from the
           // root to /1.x in vercel.json, because shipped 1.x apps link to them;
           // scripts/__tests__/launch-flip.test.js keeps those redirects complete.
           lastVersion: '2.x',
