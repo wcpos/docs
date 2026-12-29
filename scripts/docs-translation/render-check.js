@@ -12,33 +12,55 @@ function parseMdx(text) {
   return processor.parse(blanked);
 }
 
-function literalEmphasisRuns(text) {
+const NODE_MARKERS = { strong: '**', emphasis: '*' };
+const INLINE_NODES = new Set(['strong', 'emphasis', 'delete', 'link', 'linkReference']);
+
+// Literal markers and bold/italic nodes in text order, each with the block that holds it.
+function scanEmphasis(text) {
   let tree;
   try { tree = parseMdx(text); } catch { return null; }
-  const runs = [];
-  const walk = node => {
+  const literal = [];
+  const nodes = [];
+  const walk = (node, parentBlock, ancestors) => {
+    const start = node.position?.start?.offset;
+    const end = node.position?.end?.offset;
     if (node.type === 'text') {
-      const start = node.position?.start?.offset;
-      const end = node.position?.end?.offset;
       // Escapes and entities shift text offsets; report those runs without a position.
       const aligned = start !== undefined && text.slice(start, end) === node.value;
-      for (const match of node.value.matchAll(/\*{2,}|_{2,}/g)) {
-        runs.push({ marker: match[0].slice(0, 2), offset: aligned ? start + match.index : null, length: match[0].length });
+      // A single _ is left out: identifiers are full of them.
+      for (const match of node.value.matchAll(/\*+|_{2,}/g)) {
+        literal.push({ marker: match[0].slice(0, 2), offset: aligned ? start + match.index : null, length: match[0].length, block: parentBlock });
       }
     }
-    for (const child of node.children ?? []) walk(child);
+    const block = INLINE_NODES.has(node.type) ? parentBlock : node;
+    const marker = NODE_MARKERS[node.type];
+    if (marker) nodes.push({ marker, start, end, block, nested: ancestors.includes(marker) });
+    for (const child of node.children ?? []) walk(child, block, marker ? [...ancestors, marker] : ancestors);
   };
-  walk(tree);
-  return runs;
+  walk(tree, tree, []);
+  return { literal, nodes };
+}
+
+function literalEmphasisRuns(text) {
+  return scanEmphasis(text)?.literal.map(({ marker, offset, length }) => ({ marker, offset, length })) ?? null;
+}
+
+// Bold inside bold or italics inside italics: a closer that could not close became an opener.
+function misplacedEmphasisRuns(text) {
+  return scanEmphasis(text)?.nodes.filter(node => node.nested).map(({ marker, start }) => ({ marker, offset: start })) ?? null;
 }
 
 function findRenderIssues(source, translation) {
-  const sourceRuns = literalEmphasisRuns(source);
-  if (sourceRuns === null) return [];
-  const translatedRuns = literalEmphasisRuns(translation);
-  if (translatedRuns === null) return ['mdx_parse'];
-  const count = (runs, marker) => runs.filter(run => run.marker === marker).length;
-  return ['**', '__'].some(marker => count(translatedRuns, marker) > count(sourceRuns, marker)) ? ['literal_emphasis'] : [];
+  const english = scanEmphasis(source);
+  if (english === null) return [];
+  const translated = scanEmphasis(translation);
+  if (translated === null) return ['mdx_parse'];
+  const exceeds = pick => ['**', '__', '*'].some(marker =>
+    pick(translated).filter(run => run.marker === marker).length > pick(english).filter(run => run.marker === marker).length);
+  const issues = [];
+  if (exceeds(scan => scan.literal)) issues.push('literal_emphasis');
+  if (exceeds(scan => scan.nodes.filter(node => node.nested))) issues.push('misplaced_emphasis');
+  return issues;
 }
 
 function classify(char) {
@@ -47,17 +69,27 @@ function classify(char) {
 }
 
 function repairLiteralEmphasis(source, translation) {
-  if (!findRenderIssues(source, translation).includes('literal_emphasis')) return translation;
+  const issues = findRenderIssues(source, translation);
+  if (!issues.length || issues.includes('mdx_parse') || misplacedEmphasisRuns(source).length) return translation;
+  const { literal, nodes } = scanEmphasis(translation);
+  const delimiters = [
+    ...literal.filter(run => run.offset !== null).map(run => ({ ...run, end: run.offset + run.length })),
+    ...nodes.flatMap(({ marker, start, end, block }) => [
+      { marker, block, offset: start, end: start + marker.length }, { marker, block, offset: end - marker.length, end }]),
+  ].sort((a, b) => a.offset - b.offset);
   const insertions = [];
-  for (const run of literalEmphasisRuns(translation)) {
-    if (run.offset === null) continue;
-    const end = run.offset + run.length;
+  for (const delimiter of delimiters) {
+    const { offset, end, marker, block } = delimiter;
+    // The writer meant the delimiters of one kind in one block as open, close, open, close.
+    const group = delimiters.filter(other => other.block === block && (other.marker === '*') === (marker === '*'));
+    if (group.length % 2) continue;
+    const closes = group.indexOf(delimiter) % 2 === 1;
     // Two code units back covers a surrogate pair; Array.from splits by code point.
-    const before = classify(Array.from(translation.slice(Math.max(0, run.offset - 2), run.offset)).at(-1));
+    const before = classify(Array.from(translation.slice(Math.max(0, offset - 2), offset)).at(-1));
     const after = classify(Array.from(translation.slice(end, end + 2))[0]);
     // Only the CJK flanking fix: one space between full-width punctuation and a letter.
-    if (before === 'punct' && after === 'other') insertions.push(end);
-    else if (before === 'other' && after === 'punct') insertions.push(run.offset);
+    if (closes && before === 'punct' && after === 'other') insertions.push(end);
+    else if (!closes && before === 'other' && after === 'punct') insertions.push(offset);
   }
   if (!insertions.length) return translation;
   let edited = translation;
@@ -65,4 +97,4 @@ function repairLiteralEmphasis(source, translation) {
   return findRenderIssues(source, edited).length === 0 ? edited : translation;
 }
 
-module.exports = { parseMdx, literalEmphasisRuns, findRenderIssues, repairLiteralEmphasis };
+module.exports = { parseMdx, literalEmphasisRuns, misplacedEmphasisRuns, findRenderIssues, repairLiteralEmphasis };

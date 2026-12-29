@@ -34,7 +34,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { findRenderIssues, literalEmphasisRuns } = require('./docs-translation/render-check');
+const { findRenderIssues, literalEmphasisRuns, misplacedEmphasisRuns } = require('./docs-translation/render-check');
 
 const LOCALES = ['es', 'fr', 'de', 'nl', 'ja', 'pt-BR', 'ko', 'it', 'ar', 'hi-IN', 'zh-CN'];
 const CJK = new Set(['zh-CN', 'ja', 'ko']);
@@ -407,7 +407,8 @@ function isStub(sourceContent, translatedContent, locale) {
 // { file, untranslatedProps, leftoverProse, stub, missingSections, renderIssues }, where
 // missingSections is the array of source heading anchors absent from the
 // translation (non-empty only when the translation has a net heading deficit)
-// and renderIssues the render-check codes (literal ** / __, MDX that fails to parse).
+// and renderIssues the render-check codes (literal ** / __ / *, bold or italics on the
+// wrong words, MDX that fails to parse).
 function evaluateFile(translatedPath, readFile = (p) => fs.readFileSync(p, 'utf8')) {
   const sourcePath = getSourcePath(translatedPath);
   const locale = localeOf(translatedPath);
@@ -750,13 +751,18 @@ function main(argv = process.argv.slice(2), env = process.env) {
     }
     if (r.renderIssues.includes('mdx_parse')) {
       fileProblems.push('renders wrong (mdx_parse): the file no longer parses as MDX');
-    } else if (r.renderIssues.length) {
-      // Name the lines of the literal markers so a hand fix can go straight to them.
+    }
+    for (const [code, findRuns, what] of [
+      ['literal_emphasis', literalEmphasisRuns, 'literal **, __ or *'],
+      ['misplaced_emphasis', misplacedEmphasisRuns, 'bold or italics on the wrong words'],
+    ]) {
+      if (!r.renderIssues.includes(code)) continue;
+      // Name the lines of the markers so a hand fix can go straight to them.
       const translated = fs.readFileSync(r.file, 'utf8');
-      const lines = [...new Set(literalEmphasisRuns(translated).filter((run) => run.offset !== null)
+      const lines = [...new Set(findRuns(translated).filter((run) => run.offset !== null)
         .map((run) => translated.slice(0, run.offset).split('\n').length))];
       fileProblems.push(
-        `renders wrong (literal_emphasis): literal ** or __ at line ${lines.slice(0, 5).join(', ')}` +
+        `renders wrong (${code}): ${what} at line ${lines.slice(0, 5).join(', ')}` +
           (lines.length > 5 ? ` (+${lines.length - 5} more)` : '')
       );
     }

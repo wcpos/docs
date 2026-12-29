@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { parseDocsMdxUnits } = require('../docs-translation/mdx-units');
 const { decodeDocsUnitSource } = require('../docs-translation/recover');
-const { findRenderIssues, repairLiteralEmphasis } = require('../docs-translation/render-check');
+const { findRenderIssues, misplacedEmphasisRuns, repairLiteralEmphasis } = require('../docs-translation/render-check');
 
 const FIXTURES = path.join(__dirname, 'fixtures/render-check');
 const SOURCE = 'versioned_docs/version-1.x/getting-started/is-wcpos-right-for-you.mdx';
@@ -50,5 +50,61 @@ describe('render-check', () => {
 
   it('does not flag literal markers the English already has', () => {
     expect(findRenderIssues('Type ** to start bold.', 'Tapez ** pour commencer le gras.')).toEqual([]);
+  });
+
+  it('finds bold on the wrong words and repairs it with one space at each broken marker', () => {
+    const source = 'Scan **"A"** or **"B"** codes';
+    const broken = '**「A」**または**「B」** を';
+    const repaired = '**「A」** または **「B」** を';
+    expect(misplacedEmphasisRuns(broken)).toEqual([{ marker: '**', offset: 5 }]);
+    expect(findRenderIssues(source, broken)).toEqual(['misplaced_emphasis']);
+    expect(repairLiteralEmphasis(source, broken)).toBe(repaired);
+    expect(misplacedEmphasisRuns(repaired)).toEqual([]);
+    expect(findRenderIssues(source, repaired)).toEqual([]);
+  });
+
+  it('leaves markers that already work alone when it repairs their neighbour', () => {
+    expect(repairLiteralEmphasis('**For developers:** in the browser **Advanced settings**', '**開発者向け：**ブラウザーの**詳細設定**で'))
+      .toBe('**開発者向け：** ブラウザーの**詳細設定**で');
+  });
+
+  it('repairs italics the same way', () => {
+    const source = 'Shown as *Discovered: …*. *Detected: Epson* or';
+    const broken = '*発見：…*として表示。*検出：Epson*または';
+    expect(findRenderIssues(source, broken)).toEqual(['literal_emphasis']);
+    expect(repairLiteralEmphasis(source, broken)).toBe('*発見：…* として表示。*検出：Epson*または');
+  });
+
+  it('reports and repairs a literal single *', () => {
+    const source = '*Checking…* is shown.';
+    expect(findRenderIssues(source, '*확인 중…*이 표시됩니다.')).toEqual(['literal_emphasis']);
+    expect(repairLiteralEmphasis(source, '*확인 중…*이 표시됩니다.')).toBe('*확인 중…* 이 표시됩니다.');
+  });
+
+  it('reports only a run nested in its own kind', () => {
+    expect(misplacedEmphasisRuns('*a **b** c* and **d *e* f**')).toEqual([]);
+    expect(misplacedEmphasisRuns('*a *b* c*')).toEqual([{ marker: '*', offset: 3 }]);
+    expect(misplacedEmphasisRuns('Text {')).toBeNull();
+  });
+
+  it('accepts a translation that nests as often as the English, and never repairs one', () => {
+    const source = 'It asks *"Refund *(amount)*?"*. **Done.** Close it.';
+    const nested = 'Fragt *"Erstattung von *(Betrag)*?"*. **Fertig.** Schließen.';
+    expect(misplacedEmphasisRuns(nested)).toHaveLength(1);
+    expect(findRenderIssues(source, nested)).toEqual([]);
+    const broken = '询问 *"退款 *(金额)*?"*。**完成。**关闭。';
+    expect(findRenderIssues(source, broken)).toEqual(['literal_emphasis']);
+    expect(repairLiteralEmphasis(source, broken)).toBe(broken);
+  });
+
+  it('does not flag a literal * the English also shows', () => {
+    expect(findRenderIssues('5 * 3 is **15**.', '5 * 3 は**15**です。')).toEqual([]);
+  });
+
+  it('leaves wrongly paired bold alone when a space cannot fix it', () => {
+    const source = 'Shows **Charge $45.00** and **Charge** below.';
+    const broken = '金額（**$45.00を請求 **）とともに**請求**が表示されます。';
+    expect(repairLiteralEmphasis(source, broken)).toBe(broken);
+    expect(findRenderIssues(source, broken)).toEqual(['misplaced_emphasis']);
   });
 });

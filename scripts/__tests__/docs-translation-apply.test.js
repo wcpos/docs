@@ -455,6 +455,17 @@ describe('applyResults render check', () => {
     expect(output.report.files_incomplete).toEqual([TARGET]);
   });
 
+  it('repairs a unit whose bold covers the wrong words and rejects one a space cannot fix', () => {
+    write(SOURCE, 'Scan **"A"** or **"B"** codes.\n');
+    siblings('Scannen Sie **"A"** oder **"B"**.\n');
+    const good = apply(ZH_ENTRY, [result(['扫描 **「A」**或**「B」** 条码。'], ZH_TARGET, 'zh-CN')]);
+    expect(good.writes).toEqual([{ path: ZH_TARGET, content: '扫描 **「A」** 或 **「B」** 条码。\n' }]);
+    expect(good.report.warning_details).toEqual([{ target: ZH_TARGET, unit: 'u0', codes: ['emphasis_repaired'] }]);
+    const bad = apply(ZH_ENTRY, [result(['扫描（**A **）或**B**条码。'], ZH_TARGET, 'zh-CN')]);
+    expect(bad.writes).toEqual([]);
+    expect(bad.report.rejected_details).toEqual([{ target: ZH_TARGET, unit: 'u0', reason: 'misplaced_emphasis' }]);
+  });
+
   it('rejects a unit that no longer parses as MDX', () => {
     write(SOURCE, 'Use the <Badge>Pro</Badge> option.\n');
     siblings('Verwenden Sie die Option <Badge>Pro</Badge>.\n');
