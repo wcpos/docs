@@ -128,6 +128,14 @@ describe('render-check', () => {
     expect(repairLiteralEmphasis('It says _"A"_ there.', '_"A"_라고 표시됩니다.')).toBe('*"A"* 라고 표시됩니다.');
   });
 
+  it.each([
+    ['pairs ** and * separately', 'Choose **Refund to *(payment method)***.', '***(支払い方法)*への払い戻し**を選択します。', '***(支払い方法)* への払い戻し**を選択します。'],
+    ['does not guess when a paragraph has an odd number of markers', 'Press *"A"* and * there.', '*「가」*와 * 키', '*「가」*와 * 키'],
+    ['does not rewrite an odd number of _', '2 * 3 shows _A_ there.', '_가_는 나_는', '_가_는 나_는'],
+  ])('%s', (_, source, translation, expected) => {
+    expect(repairLiteralEmphasis(source, translation)).toBe(expected);
+  });
+
   it('leaves the _ of code, link targets and identifiers alone, and an odd number of _', () => {
     expect(repairLiteralEmphasis('_A_ in `b_` of [c](/c_) and d_e', '_가_는 `b_`의 [다](/c_) 및 d_e')).toBe('*가*는 `b_`의 [다](/c_) 및 d_e');
     expect(repairLiteralEmphasis('_A_ is here', '가_는 여기')).toBe('가_는 여기');
