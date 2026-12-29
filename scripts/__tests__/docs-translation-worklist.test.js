@@ -177,6 +177,7 @@ describe('MDX worklist', () => {
   it.each([
     ['bold covers the wrong words', 'Scan **"A"** or **"B"** codes.', '扫描 **「A」**或**「B」** 条码。'],
     ['italics show a literal *', '*Checking…* is shown.', '*正在检查…*会显示。'],
+    ['italics show a literal _', 'The _PHP side_ is here.', '_PHP 端_在这里。'],
   ])('schedules a reused unit whose %s with reason render', (_name, english, translation) => {
     addDoc(DOC, `${english}\n\nPrint a receipt for your customers.\n`, `${translation}\n\n为您的顾客打印收据。\n`);
     commitFixtures();

@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { parseDocsMdxUnits } = require('../docs-translation/mdx-units');
 const { decodeDocsUnitSource } = require('../docs-translation/recover');
-const { findRenderIssues, misplacedEmphasisRuns, repairLiteralEmphasis } = require('../docs-translation/render-check');
+const { parseMdx, findRenderIssues, literalEmphasisRuns, misplacedEmphasisRuns, repairLiteralEmphasis } = require('../docs-translation/render-check');
 
 const FIXTURES = path.join(__dirname, 'fixtures/render-check');
 const SOURCE = 'versioned_docs/version-1.x/getting-started/is-wcpos-right-for-you.mdx';
@@ -106,5 +106,48 @@ describe('render-check', () => {
     const broken = '金額（**$45.00を請求 **）とともに**請求**が表示されます。';
     expect(repairLiteralEmphasis(source, broken)).toBe(broken);
     expect(findRenderIssues(source, broken)).toEqual(['misplaced_emphasis']);
+  });
+
+  it('reports italics that show their underscores and writes them with *', () => {
+    const source = 'The _PHP side_ uses WordPress.';
+    const broken = '_PHP 영역_에서는 WordPress를 사용합니다.';
+    expect(literalEmphasisRuns(broken)).toEqual([{ marker: '_', offset: 0, length: 1 }, { marker: '_', offset: 7, length: 1 }]);
+    expect(findRenderIssues(source, broken)).toEqual(['literal_emphasis']);
+    expect(repairLiteralEmphasis(source, broken)).toBe('*PHP 영역*에서는 WordPress를 사용합니다.');
+  });
+
+  it('rewrites every italic run of the block, also a _ that opened in the wrong place', () => {
+    const source = 'Shown as _just now_, _5 minutes ago_ or _3 hours ago_.';
+    const repaired = repairLiteralEmphasis(source, '显示为_刚刚_、_5 分钟前_或_3 小时前_。');
+    expect(repaired).toBe('显示为*刚刚*、*5 分钟前*或*3 小时前*。');
+    const emphasis = parseMdx(repaired).children[0].children.filter(node => node.type === 'emphasis');
+    expect(emphasis.map(node => node.children.map(child => child.value))).toEqual([['刚刚'], ['5 分钟前'], ['3 小时前']]);
+  });
+
+  it('adds the space a * needs between a quote and a letter', () => {
+    expect(repairLiteralEmphasis('It says _"A"_ there.', '_"A"_라고 표시됩니다.')).toBe('*"A"* 라고 표시됩니다.');
+  });
+
+  it('leaves the _ of code, link targets and identifiers alone, and an odd number of _', () => {
+    expect(repairLiteralEmphasis('_A_ in `b_` of [c](/c_) and d_e', '_가_는 `b_`의 [다](/c_) 및 d_e')).toBe('*가*는 `b_`의 [다](/c_) 및 d_e');
+    expect(repairLiteralEmphasis('_A_ is here', '가_는 여기')).toBe('가_는 여기');
+  });
+
+  it('repairs beside an entity, and never edits beside an escaped marker', () => {
+    expect(repairLiteralEmphasis('After 3&nbsp;s, *"A"* shows.', '3&nbsp;초 후 *"A"*가 표시됩니다.')).toBe('3&nbsp;초 후 *"A"* 가 표시됩니다.');
+    expect(repairLiteralEmphasis('After 3&nbsp;s, _A_ shows.', '3&nbsp;초 후 _가_가 표시됩니다.')).toBe('3&nbsp;초 후 *가*가 표시됩니다.');
+    for (const star of ['\\*', '&#42;']) {
+      const broken = `2 ${star} 3은 *"A"*라고 표시됩니다.`;
+      expect(findRenderIssues(`2 ${star} 3 shows *"A"* there.`, broken)).toEqual(['literal_emphasis']);
+      expect(repairLiteralEmphasis(`2 ${star} 3 shows *"A"* there.`, broken)).toBe(broken);
+    }
+    // As many raw runs as shown ones, but not the same ones: \_ shows, and &#97;_b reads a_b.
+    expect(literalEmphasisRuns('\\_ &#97;_b')).toEqual([{ marker: '_', offset: null, length: 1 }]);
+  });
+
+  it('does not report snake_case, or a _ the English also shows', () => {
+    expect(literalEmphasisRuns('The snake_case_name key')).toEqual([]);
+    expect(findRenderIssues('Set the snake_case_name key', 'snake_case_name 키를 설정')).toEqual([]);
+    expect(findRenderIssues('[Fields that start with _](#a)', '[_로 시작하는 필드](#a)')).toEqual([]);
   });
 });

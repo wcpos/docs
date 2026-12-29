@@ -15,6 +15,19 @@ function parseMdx(text) {
 const NODE_MARKERS = { strong: '**', emphasis: '*' };
 const INLINE_NODES = new Set(['strong', 'emphasis', 'delete', 'link', 'linkReference']);
 
+// Runs of markers that show on the page. A _ inside an identifier (snake_case) is not one.
+const MARKER_RUNS = /\*+|_{2,}|(?<![A-Za-z0-9_])_|_(?![A-Za-z0-9_])/g;
+
+// Pairs the runs of a text node with those of its raw text; index is null when they do not match up.
+function markerRuns(raw, value) {
+  const runs = [...value.matchAll(MARKER_RUNS)];
+  // Blank the escapes, so \* is no raw run. A numeric entity may stand for a letter, so it counts as one.
+  const masked = raw.replace(/\\[!-/:-@[-`{-~]/g, '\0\0').replace(/&#\w+;/g, entity => 'x'.repeat(entity.length));
+  const rawRuns = [...masked.matchAll(MARKER_RUNS)];
+  const same = rawRuns.length === runs.length && runs.every(([run], index) => run === rawRuns[index][0]);
+  return runs.map(([run], index) => ({ run, index: same ? rawRuns[index].index : null }));
+}
+
 // Literal markers and bold/italic nodes in text order, each with the block that holds it.
 function scanEmphasis(text) {
   let tree;
@@ -25,11 +38,8 @@ function scanEmphasis(text) {
     const start = node.position?.start?.offset;
     const end = node.position?.end?.offset;
     if (node.type === 'text') {
-      // Escapes and entities shift text offsets; report those runs without a position.
-      const aligned = start !== undefined && text.slice(start, end) === node.value;
-      // A single _ is left out: identifiers are full of them.
-      for (const match of node.value.matchAll(/\*+|_{2,}/g)) {
-        literal.push({ marker: match[0].slice(0, 2), offset: aligned ? start + match.index : null, length: match[0].length, block: parentBlock });
+      for (const { run, index } of markerRuns(start === undefined ? '' : text.slice(start, end), node.value)) {
+        literal.push({ marker: run.slice(0, 2), offset: index === null ? null : start + index, length: run.length, block: parentBlock });
       }
     }
     const block = INLINE_NODES.has(node.type) ? parentBlock : node;
@@ -55,7 +65,7 @@ function findRenderIssues(source, translation) {
   if (english === null) return [];
   const translated = scanEmphasis(translation);
   if (translated === null) return ['mdx_parse'];
-  const exceeds = pick => ['**', '__', '*'].some(marker =>
+  const exceeds = pick => ['**', '__', '*', '_'].some(marker =>
     pick(translated).filter(run => run.marker === marker).length > pick(english).filter(run => run.marker === marker).length);
   const issues = [];
   if (exceeds(scan => scan.literal)) issues.push('literal_emphasis');
@@ -68,12 +78,30 @@ function classify(char) {
   return /[\p{P}\p{S}]/u.test(char) ? 'punct' : 'other';
 }
 
+// A _ cannot open or close beside a letter, a * can: write the italics of a block that shows a _ with *.
+function starUnderscores(translation, literal, nodes) {
+  const chars = translation.split('');
+  for (const block of new Set(literal.filter(run => run.marker === '_').map(run => run.block))) {
+    const offsets = [
+      ...literal.filter(run => run.block === block && run.marker === '_').map(run => run.offset),
+      ...nodes.filter(node => node.block === block && node.marker === '*' && translation[node.start] === '_')
+        .flatMap(node => [node.start, node.end - 1])];
+    if (offsets.length % 2 === 0 && !offsets.includes(null)) for (const offset of offsets) chars[offset] = '*';
+  }
+  return chars.join('');
+}
+
 function repairLiteralEmphasis(source, translation) {
   const issues = findRenderIssues(source, translation);
   if (!issues.length || issues.includes('mdx_parse') || misplacedEmphasisRuns(source).length) return translation;
   const { literal, nodes } = scanEmphasis(translation);
+  const starred = scanEmphasis(source).literal.some(run => run.marker === '_') ? translation : starUnderscores(translation, literal, nodes);
+  if (starred !== translation) {
+    const repaired = repairLiteralEmphasis(source, starred);
+    return findRenderIssues(source, repaired).length === 0 ? repaired : translation;
+  }
   const delimiters = [
-    ...literal.filter(run => run.offset !== null).map(run => ({ ...run, end: run.offset + run.length })),
+    ...literal.filter(run => run.offset !== null && run.marker !== '_').map(run => ({ ...run, end: run.offset + run.length })),
     ...nodes.flatMap(({ marker, start, end, block }) => [
       { marker, block, offset: start, end: start + marker.length }, { marker, block, offset: end - marker.length, end }]),
   ].sort((a, b) => a.offset - b.offset);

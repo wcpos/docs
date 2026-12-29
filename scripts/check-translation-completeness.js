@@ -407,7 +407,7 @@ function isStub(sourceContent, translatedContent, locale) {
 // { file, untranslatedProps, leftoverProse, stub, missingSections, renderIssues }, where
 // missingSections is the array of source heading anchors absent from the
 // translation (non-empty only when the translation has a net heading deficit)
-// and renderIssues the render-check codes (literal ** / __ / *, bold or italics on the
+// and renderIssues the render-check codes (literal ** / __ / * / _, bold or italics on the
 // wrong words, MDX that fails to parse).
 function evaluateFile(translatedPath, readFile = (p) => fs.readFileSync(p, 'utf8')) {
   const sourcePath = getSourcePath(translatedPath);
@@ -761,8 +761,9 @@ function main(argv = process.argv.slice(2), env = process.env) {
       const translated = fs.readFileSync(r.file, 'utf8');
       const lines = [...new Set(findRuns(translated).filter((run) => run.offset !== null)
         .map((run) => translated.slice(0, run.offset).split('\n').length))];
+      const shown = findRuns(translated).some((run) => run.marker === '_') ? 'literal **, __, * or _' : what;
       fileProblems.push(
-        `renders wrong (${code}): ${what} at line ${lines.slice(0, 5).join(', ')}` +
+        `renders wrong (${code}): ${shown} at line ${lines.slice(0, 5).join(', ')}` +
           (lines.length > 5 ? ` (+${lines.length - 5} more)` : '')
       );
     }

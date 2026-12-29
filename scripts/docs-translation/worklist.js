@@ -163,8 +163,9 @@ function buildWorklist({ rootDir, locales = LOCALES, maxUnits = Infinity, packet
           if (translation === undefined || translation === null) reason = oldKeys.has(key) && !rejectedKeys.has(key) ? 'unaligned' : 'changed';
           else if (translation === unit.source && significant && !saved.same?.includes(hash)) reason = 'english';
         }
-        // Resend reused units whose bold or italics render wrong (the regex skips the parser for most).
-        if (!reason && kind === 'mdx' && /\*|__/.test(translation)
+        // Resend reused units whose bold or italics render wrong (the regex skips the parser for most,
+        // snake_case included).
+        if (!reason && kind === 'mdx' && /\*|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/.test(translation)
           && findRenderIssues(unit.source, translation).length > 0) reason = 'render';
         if (reason) {
           pending.push(unit.index);
