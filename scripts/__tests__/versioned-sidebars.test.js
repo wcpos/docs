@@ -22,8 +22,12 @@ describe('generated section pages', () => {
       ...(type === 'generated-index' ? [[parent + label, description]] : []),
       ...walk(items, `${parent}${label} > `),
     ]);
-  const pages = (ver, dir = '../../versioned_sidebars') =>
-    walk(Object.values(require(`${dir}/version-${ver}-sidebars.json`)).flat());
+  const pages = (ver) =>
+    walk(
+      Object.values(
+        require(`../../versioned_sidebars/version-${ver}-sidebars.json`)
+      ).flat()
+    );
   const isBlank = (text) => typeof text !== 'string' || !text.trim();
   // 0.4.x is no longer built.
   it.each(versions.filter((version) => version !== '0.4.x'))(
@@ -33,7 +37,9 @@ describe('generated section pages', () => {
       expect(missing.map(([path]) => path)).toEqual([]);
     }
   );
-  it("keeps the URL codemod's copy of the 2.x descriptions in step", () => {
-    expect(pages('2.x', '../url-structure')).toEqual(pages('2.x'));
+  it("keeps the URL codemod's copy of the 2.x sidebar in step", () => {
+    expect(require('../url-structure/version-2.x-sidebars.json')).toEqual(
+      require('../../versioned_sidebars/version-2.x-sidebars.json')
+    );
   });
 });
