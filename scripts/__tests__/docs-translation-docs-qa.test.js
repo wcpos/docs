@@ -694,6 +694,15 @@ Keep code untouched: ` + '`Default` and `ATUM Inventory`' + `
 
     expect(issues.some((issue) => issue.code === 'protected_term_removed')).toBe(true);
   });
+  it('preserves WooCommerce Tax as a product name but not the ordinary words', () => {
+    const removed = (source, translated) => validateProtectedTermsInText(source, translated, 'test.mdx')
+      .some((issue) => issue.code === 'protected_term_removed');
+    const card = '<LinkCard title="WooCommerce Tax" />';
+
+    expect(removed(card, '<LinkCard title="Taxe WooCommerce" />')).toBe(true);
+    expect(removed(card, '<LinkCard title="WooCommerce Tax" />')).toBe(false);
+    expect(removed('Uses your WooCommerce tax settings.', 'Utilise vos réglages de taxe WooCommerce.')).toBe(false);
+  });
 
 
   it('reports known bad German glossary regressions', () => {
