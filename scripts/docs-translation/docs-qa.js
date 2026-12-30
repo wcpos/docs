@@ -1013,6 +1013,7 @@ const PROTECTED_PRODUCT_TERMS = [
   'ATUM Inventory Management',
   'Stripe Terminal',
   'SumUp Terminal',
+  'WooCommerce Tax',
   'WooCommerce',
   'WordPress',
   'WCPOS',
