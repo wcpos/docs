@@ -14,6 +14,7 @@ function parseMdx(text) {
 
 const NODE_MARKERS = { strong: '**', emphasis: '*' };
 const INLINE_NODES = new Set(['strong', 'emphasis', 'delete', 'link', 'linkReference']);
+const JSX_NODES = new Set(['mdxJsxFlowElement', 'mdxJsxTextElement']);
 
 // Runs of markers that show on the page. A _ inside an identifier (snake_case) is not one.
 const MARKER_RUNS = /\*+|_{2,}|(?<![A-Za-z0-9_])_|_(?![A-Za-z0-9_])/g;
@@ -34,6 +35,7 @@ function scanEmphasis(text) {
   try { tree = parseMdx(text); } catch { return null; }
   const literal = [];
   const nodes = [];
+  const plain = [];
   const walk = (node, parentBlock, ancestors) => {
     const start = node.position?.start?.offset;
     const end = node.position?.end?.offset;
@@ -42,13 +44,20 @@ function scanEmphasis(text) {
         literal.push({ marker: run.slice(0, 2), offset: index === null ? null : start + index, length: run.length, block: parentBlock });
       }
     }
+    // Frontmatter and JSX string attributes show as plain text, so a ** there is always literal.
+    if (node.type === 'yaml') for (const { index } of node.value.matchAll(/\*{2,}/g)) plain.push({ marker: '**', offset: text.indexOf(node.value, start) + index });
+    if (JSX_NODES.has(node.type)) {
+      for (const { value, position } of node.attributes.filter(attribute => typeof attribute.value === 'string')) {
+        for (const _run of value.matchAll(/\*{2,}/g)) plain.push({ marker: '**', offset: position?.start.offset ?? start });
+      }
+    }
     const block = INLINE_NODES.has(node.type) ? parentBlock : node;
     const marker = NODE_MARKERS[node.type];
     if (marker) nodes.push({ marker, start, end, block, nested: ancestors.includes(marker) });
     for (const child of node.children ?? []) walk(child, block, marker ? [...ancestors, marker] : ancestors);
   };
   walk(tree, tree, []);
-  return { literal, nodes };
+  return { literal, nodes, plain };
 }
 
 function literalEmphasisRuns(text) {
@@ -58,6 +67,11 @@ function literalEmphasisRuns(text) {
 // Bold inside bold or italics inside italics: a closer that could not close became an opener.
 function misplacedEmphasisRuns(text) {
   return scanEmphasis(text)?.nodes.filter(node => node.nested).map(({ marker, start }) => ({ marker, offset: start })) ?? null;
+}
+
+// The ** in frontmatter and JSX string attributes; an attribute run is placed at its attribute.
+function plainTextMarkupRuns(text) {
+  return scanEmphasis(text)?.plain ?? null;
 }
 
 function findRenderIssues(source, translation) {
@@ -70,6 +84,7 @@ function findRenderIssues(source, translation) {
   const issues = [];
   if (exceeds(scan => scan.literal)) issues.push('literal_emphasis');
   if (exceeds(scan => scan.nodes.filter(node => node.nested))) issues.push('misplaced_emphasis');
+  if (translated.plain.length > english.plain.length) issues.push('plain_text_markup');
   return issues;
 }
 
@@ -125,4 +140,4 @@ function repairLiteralEmphasis(source, translation) {
   return findRenderIssues(source, edited).length === 0 ? edited : translation;
 }
 
-module.exports = { parseMdx, literalEmphasisRuns, misplacedEmphasisRuns, findRenderIssues, repairLiteralEmphasis };
+module.exports = { parseMdx, literalEmphasisRuns, misplacedEmphasisRuns, plainTextMarkupRuns, findRenderIssues, repairLiteralEmphasis };

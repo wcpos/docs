@@ -104,6 +104,10 @@ function applyResults({ rootDir, plan, results }) {
         // The one safe CJK repair is a flanking space; other literal ** is rejected below.
         const emphasisRepaired = repairLiteralEmphasis(decoded, text);
         if (emphasisRepaired !== text) [text, repaired] = [emphasisRepaired, true];
+        // These units show as plain text, so a ** the English does not have is only noise.
+        if (['frontmatter', 'link_title', 'jsx_attr'].includes(unit.type) && !decoded.includes('**') && text.includes('**')) {
+          [text, repaired] = [text.replaceAll('**', ''), true];
+        }
         if (tableCellCount(decoded) !== tableCellCount(text)) reasons.push('table_shape');
         if (text.split('\n').length !== decoded.split('\n').length) reasons.push('line_count');
         if (unit.type !== 'paragraph' && text.includes('\n')) reasons.push('non_paragraph_newline');

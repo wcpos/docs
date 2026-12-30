@@ -34,7 +34,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { findRenderIssues, literalEmphasisRuns, misplacedEmphasisRuns } = require('./docs-translation/render-check');
+const { findRenderIssues, literalEmphasisRuns, misplacedEmphasisRuns, plainTextMarkupRuns } = require('./docs-translation/render-check');
 
 const LOCALES = ['es', 'fr', 'de', 'nl', 'ja', 'pt-BR', 'ko', 'it', 'ar', 'hi-IN', 'zh-CN'];
 const CJK = new Set(['zh-CN', 'ja', 'ko']);
@@ -408,7 +408,7 @@ function isStub(sourceContent, translatedContent, locale) {
 // missingSections is the array of source heading anchors absent from the
 // translation (non-empty only when the translation has a net heading deficit)
 // and renderIssues the render-check codes (literal ** / __ / * / _, bold or italics on the
-// wrong words, MDX that fails to parse).
+// wrong words, ** in frontmatter or a JSX attribute, MDX that fails to parse).
 function evaluateFile(translatedPath, readFile = (p) => fs.readFileSync(p, 'utf8')) {
   const sourcePath = getSourcePath(translatedPath);
   const locale = localeOf(translatedPath);
@@ -755,6 +755,7 @@ function main(argv = process.argv.slice(2), env = process.env) {
     for (const [code, findRuns, what] of [
       ['literal_emphasis', literalEmphasisRuns, 'literal **, __ or *'],
       ['misplaced_emphasis', misplacedEmphasisRuns, 'bold or italics on the wrong words'],
+      ['plain_text_markup', plainTextMarkupRuns, 'literal ** in frontmatter or a JSX attribute'],
     ]) {
       if (!r.renderIssues.includes(code)) continue;
       // Name the lines of the markers so a hand fix can go straight to them.

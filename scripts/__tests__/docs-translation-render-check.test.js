@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { parseDocsMdxUnits } = require('../docs-translation/mdx-units');
 const { decodeDocsUnitSource } = require('../docs-translation/recover');
-const { parseMdx, findRenderIssues, literalEmphasisRuns, misplacedEmphasisRuns, repairLiteralEmphasis } = require('../docs-translation/render-check');
+const { parseMdx, findRenderIssues, literalEmphasisRuns, misplacedEmphasisRuns, plainTextMarkupRuns, repairLiteralEmphasis } = require('../docs-translation/render-check');
 
 const FIXTURES = path.join(__dirname, 'fixtures/render-check');
 const SOURCE = 'versioned_docs/version-1.x/getting-started/is-wcpos-right-for-you.mdx';
@@ -157,5 +157,22 @@ describe('render-check', () => {
     expect(literalEmphasisRuns('The snake_case_name key')).toEqual([]);
     expect(findRenderIssues('Set the snake_case_name key', 'snake_case_name 키를 설정')).toEqual([]);
     expect(findRenderIssues('[Fields that start with _](#a)', '[_로 시작하는 필드](#a)')).toEqual([]);
+  });
+
+  const page = (description, alt, body = 'Text.') => `---\ndescription: "${description}"\n---\n\n${body}\n\n<Shot alt="${alt}" />\n`;
+  it.each([
+    ['reports ** in the description', page('Press Check.', 'A till'), page('**Prüfen** drücken.', 'Eine Kasse'), ['plain_text_markup']],
+    ['reports ** in an alt text', page('Press Check.', 'The Check button'), page('Prüfen drücken.', 'Die Taste **Prüfen**'), ['plain_text_markup']],
+    ['accepts ** the English fields have too', page('Press **Check**.', 'A **till**'), page('**Prüfen** drücken.', 'Eine **Kasse**'), []],
+    ['accepts bold in the body', page('Press Check.', 'A till', 'Is **bold**.'), page('Prüfen drücken.', 'Eine Kasse', 'Ist **bold**.'), []],
+    ['accepts backticks in an attribute', page('Press Check.', 'The Check button'), page('Prüfen drücken.', 'Die Taste `Prüfen`'), []],
+  ])('plain-text fields: %s', (_, source, translation, expected) => {
+    expect(findRenderIssues(source, translation)).toEqual(expected);
+  });
+
+  it('places a plain-text ** at its frontmatter marker or its attribute', () => {
+    const text = page('Press **Check**.', 'A **till**', 'Is **bold**.');
+    const alt = text.indexOf('alt=');
+    expect(plainTextMarkupRuns(text).map(run => run.offset)).toEqual([text.indexOf('**'), text.indexOf('**.'), alt, alt]);
   });
 });
