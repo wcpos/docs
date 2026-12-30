@@ -467,6 +467,26 @@ describe('applyResults render check', () => {
     expect(bad.report.rejected_details).toEqual([{ target: ZH_TARGET, unit: 'u0', reason: 'misplaced_emphasis' }]);
   });
 
+  it('removes ** from a frontmatter unit and keeps it in a paragraph', () => {
+    const german = '---\ndescription: "press Prüfen."\n---\n\nZum Testen **Prüfen** drücken.\n';
+    write(SOURCE, '---\ndescription: "press Check."\n---\n\nPress **Check** to test.\n');
+    siblings(german);
+    const output = apply({ ...ENTRY, pending: [0, 1] }, [result(['press **Prüfen**.', 'Zum Testen **Prüfen** drücken.'])]);
+    expect(output.report.rejected_details).toEqual([]);
+    expect(output.writes).toEqual([{ path: TARGET, content: german }]);
+    expect(output.report.warning_details).toEqual([{ target: TARGET, unit: 'u0', codes: ['emphasis_repaired'] }]);
+  });
+
+  it('keeps ** a paragraph adds where the English has none', () => {
+    const german = 'Zum Testen **Prüfen** drücken.\n';
+    write(SOURCE, 'Press Check to test.\n');
+    siblings(german);
+    const output = apply({ ...ENTRY, pending: [0] }, [result([german.trim()])]);
+    expect(output.report.rejected_details).toEqual([]);
+    expect(output.writes).toEqual([{ path: TARGET, content: german }]);
+    expect(output.report.warning_details).toEqual([]);
+  });
+
   it('rejects a unit that no longer parses as MDX', () => {
     write(SOURCE, 'Use the <Badge>Pro</Badge> option.\n');
     siblings('Verwenden Sie die Option <Badge>Pro</Badge>.\n');
