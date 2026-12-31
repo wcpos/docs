@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { themes } = require('prism-react-renderer');
 
 const cssPath = path.resolve(__dirname, '../../src/css/custom.css');
 
@@ -36,5 +37,20 @@ describe('linked code in dark mode', () => {
     const colorVar = rule?.match(/(?:^|[;\s])color\s*:\s*var\((--[\w-]+)\)/)?.[1] ?? '--ifm-link-color';
 
     expect(contrast(vars[colorVar], vars['--ifm-code-background'])).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('syntax colours in dark code blocks', () => {
+  it.each([
+    "html[data-theme='dark'] .prism-code .token.comment",
+    "html[data-theme='dark'] .prism-code .token:is([class='token tag'], .property)",
+  ])('%s has a contrast of at least 4.5:1 on the block background', (selector) => {
+    const css = fs.readFileSync(cssPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const color = ruleBody(css, selector)?.match(/(?:^|[;\s])color\s*:\s*(#[\da-f]{6})\b/i)?.[1];
+
+    // #282c34 below is this background as hex.
+    expect(themes.oneDark.plain.backgroundColor).toBe('hsl(220, 13%, 18%)');
+    expect(color).toBeDefined();
+    expect(contrast(color, '#282c34')).toBeGreaterThanOrEqual(4.5);
   });
 });
