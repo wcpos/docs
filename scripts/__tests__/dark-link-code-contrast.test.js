@@ -54,3 +54,19 @@ describe('syntax colours in dark code blocks', () => {
     expect(contrast(color, '#282c34')).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe('syntax colours in light code blocks', () => {
+  it.each([
+    '.token.comment',
+    '.token:is(.string, .attr-value):where(:not(.punctuation))',
+    '.token.attr-name',
+    '.token.function',
+    '.token:is(.number, .boolean, .constant, .property, .variable)',
+  ])('%s has a contrast of at least 4.5:1 on the block background', (selector) => {
+    const css = fs.readFileSync(cssPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rule = ruleBody(css, `html:not([data-theme='dark']) .prism-code ${selector}`);
+    const color = rule?.match(/(?:^|[;\s])color\s*:\s*(#[\da-f]{6})\b/i)?.[1];
+    expect(color).toBeDefined();
+    expect(contrast(color, themes.github.plain.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+  });
+});
