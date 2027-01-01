@@ -9,6 +9,8 @@
 - **R1.** A new page must clear the floor.
 - **R2.** A changed entry's mean may drop by at most 0.4. A score below the floor still warns.
   The gate compares medians. For an old two-judge record it averages the two scores in each category.
+  If a transcript is missing on the base or no longer matches its sha256, the gate uses the stored scores,
+  which are the lower of the two judges.
   If the previous record came from one judge, score that version again with three judges.
   The new record carries their score as `before`.
 - **R3.** A passing page made stale by an edit warns for 7 days, then fails until it is scored again.
@@ -85,6 +87,7 @@ transcripts carry. Commit the copied transcripts with `page-scores.json`.
 Use both `--before` flags together on a single page. The page must exist at `--before-commit`.
 `--before-run` needs the same three filenames. The recorder takes the median for each category, including
 `admin setup` if scored. It checks both runs before writing either and prefixes the old files with `before-`.
+It refuses two files with the same text, in one run or across both, and so does the gate.
 The gate decides whether the previous record needs this extra run.
 
 ## Exceptions
@@ -101,6 +104,9 @@ The gate decides whether the previous record needs this extra run.
 - It cannot prove that an Opus judge wrote the transcripts. Someone can write a transcript by hand, header line
   included, or reorder a table so an anchor page's column comes first. Only a reviewer reading the diff under
   `page-scores/runs/` catches that.
+- The same is true of the old score. For a record made by one judge, the `before` transcripts replace the old
+  number, so a transcript written by hand or taken from another page lowers what the new score is compared with.
+  Compare `before.mean` with the old record's `mean` in the diff, and ask when it is much lower.
 - Old records stay as they are until they change. They have one judge (`seeded: true`, no transcripts)
   or the lower of two scores in each category.
 - A seeded entry's `judges` field says `opus-a`, but 111 of the 135 seeded entries were judged by GPT-6 Astra in the

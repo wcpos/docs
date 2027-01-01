@@ -3,7 +3,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const {
   VDOCS, GROUPS, docSource, pageHash, loadScores, saveScores, meanOf, resolveCommit,
-  JUDGES, BEFORE_JUDGES, REQUIRED_CATEGORIES, median, sha256Of, runPath, climbOf, runHeader, pageColumn, runScores, scoredOptional,
+  JUDGES, BEFORE_JUDGES, REQUIRED_CATEGORIES, median, sha256Of, runPath, climbOf, runHeader, pageColumn, runScores, scoredOptional, repeatedText,
 } = require('./lib/page-scores.js');
 
 function gateEntry(gate, climb, judged = new Date().toISOString().slice(0, 10)) {
@@ -47,7 +47,12 @@ function bindRun({ root, gate, climb, run, key, beforeRun, beforeCommit }, score
     if (!docSource(root, key, commit)) throw new Error(`No source for doc at ${commit}: ${key}`);
     bound.before = { commit, ...prepareRun(target, beforeRun, BEFORE_JUDGES) };
   }
-  for (const [file, bytes] of writes) {
+  const pair = repeatedText(writes.map(({ text }) => text));
+  if (pair) {
+    const [fileA, fileB] = pair.map((i) => writes[i].source);
+    throw new Error(`${fileA} and ${fileB} hold the same text: every judge run needs its own transcript`);
+  }
+  for (const { file, bytes } of writes) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, bytes);
   }
@@ -57,7 +62,8 @@ function bindRun({ root, gate, climb, run, key, beforeRun, beforeCommit }, score
 // Queue the stored transcripts so both runs pass all checks before either is written.
 function prepareRun({ root, gate, climb, key, writes }, run, judges, scores) {
   const files = JUDGES.map((judge) => path.join(run, `${judge}.md`));
-  if (!files.every((file) => fs.existsSync(file))) throw new Error(`--run ${run} needs opus-a.md, opus-b.md and opus-c.md`);
+  const flag = judges === BEFORE_JUDGES ? '--before-run' : '--run';
+  if (!files.every((file) => fs.existsSync(file))) throw new Error(`${flag} ${run} needs opus-a.md, opus-b.md and opus-c.md`);
   const bytes = files.map((file) => fs.readFileSync(file));
   const columnOf = JUDGES.map((judge, i) => {
     const column = pageColumn(bytes[i].toString('utf8'));
@@ -76,7 +82,7 @@ function prepareRun({ root, gate, climb, key, writes }, run, judges, scores) {
   for (const [i, { path: target }] of judgeRun.entries()) {
     const file = path.join(root, target);
     if (fs.existsSync(file) && !fs.readFileSync(file).equals(stored[i])) throw new Error(`${target} already exists with different content`);
-    writes.push([file, stored[i]]);
+    writes.push({ file, bytes: stored[i], source: files[i], text: String(bytes[i]) });
   }
   return { scores: parsed, mean: meanOf(parsed), judgeRun };
 }

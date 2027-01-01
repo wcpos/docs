@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const {
-  VDOCS, pageHash, saveScores, loadScores, resolveCommit, meanOf, REQUIRED_CATEGORIES, RUNS_DIR,
+  VDOCS, pageHash, saveScores, loadScores, resolveCommit, meanOf, REQUIRED_CATEGORIES, RUNS_DIR, sha256Of,
 } = require('../lib/page-scores');
 const { recordFromGate, recordGroup, carry } = require('../record-page-score');
 const {
@@ -40,12 +40,14 @@ function initRepo() {
   return commitFixture('base');
 }
 // A judge transcript scoring `scores` in its first (Page) column, then a Baseline and a Checkout anchor at 9.
-const transcript = (scores) => ['| Category | Page | Baseline | Checkout |', '|---|---|---|---|',
-  ...Object.entries(scores).map(([key, value]) => `| ${key} | ${value} | 5 | 9 |`), '| **Average** | 9 | 5 | 9 |', ''].join('\n');
+const transcript = (scores, source) => ['| Category | Page | Baseline | Checkout |', '|---|---|---|---|',
+  ...Object.entries(scores).map(([key, value]) => `| ${key} | ${value} | 5 | 9 |`), '| **Average** | 9 | 5 | 9 |', source, ''].join('\n');
 // Records with Opus transcripts written from the gate's scores, then commits only the copied transcripts.
 function record(opts = recording, recorder = recordFromGate, commit = true) {
   const dir = fs.mkdtempSync(path.join(root, '.git', 'run-')); // outside the work tree; removed with root
-  for (const [judge, scores] of Object.entries(opts.gate.scores)) fs.writeFileSync(path.join(dir, `opus-${judge}.md`), transcript(scores));
+  for (const [judge, scores] of Object.entries(opts.gate.scores)) {
+    fs.writeFileSync(path.join(dir, `opus-${judge}.md`), transcript(scores, `opus-${judge} round ${opts.gate.round}`));
+  }
   const entry = recorder({ root, ...opts, run: dir });
   if (commit) {
     git('add', RUNS_DIR);
@@ -752,7 +754,7 @@ describe('ratchet rules', () => {
   it('R2 compares with the median of two base transcripts even when the stored minimum would pass', () => {
     const old = twoJudgeBase();
     expect(old.mean).toBe(8);
-    fs.writeFileSync(path.join(root, old.judgeRun[1].path), transcript(seven(8)));
+    fs.writeFileSync(path.join(root, old.judgeRun[1].path), transcript(seven(8), 'opus-b edited on branch'));
     commitFixture('change the old transcript on this branch');
     record(scored(seven(8.2), 3));
     const result = run(options);
@@ -760,10 +762,30 @@ describe('ratchet rules', () => {
     expect(result.lines[0]).toBe('a/page: drop (mean 8.2 is more than 0.4 below the previous 8.7)');
   });
 
+  it('R2 fails a drop from the stored 8 to 7 when both base transcripts were changed to 6', () => {
+    const old = twoJudgeBase();
+    expect(old.mean).toBe(8);
+    for (const item of old.judgeRun) {
+      const file = path.join(root, item.path);
+      const header = fs.readFileSync(file, 'utf8').split('\n')[0];
+      fs.writeFileSync(file, header + '\n' + transcript(seven(6), item.judge));
+    }
+    options.base = commitFixture('alter both base transcripts without updating their sha256');
+    record(scored(seven(7), 3));
+    const result = run(options);
+    expect(result.exitCode).toBe(1);
+    expect(result.lines[0]).toBe('a/page: drop (mean 7 is more than 0.4 below the previous 8)');
+  });
+
   it.each(['missing', 'unparseable'])('R2 uses stored scores if a base transcript is %s', (kind) => {
-    const file = path.join(root, twoJudgeBase().judgeRun[1].path);
+    const old = twoJudgeBase();
+    const file = path.join(root, old.judgeRun[1].path);
     if (kind === 'missing') fs.unlinkSync(file);
-    else fs.writeFileSync(file, 'no table');
+    else {
+      fs.writeFileSync(file, 'no table');
+      old.judgeRun[1].sha256 = sha256Of('no table');
+      saveScores(root, { 'a/page': old });
+    }
     options.base = commitFixture(kind);
     record(scored(seven(8.2), 3));
     expect(run(options).exitCode).toBe(0);
@@ -797,6 +819,41 @@ describe('ratchet rules', () => {
     const result = run(options);
     expect(result.exitCode).toBe(exitCode);
     expect(result.lines[0]).toBe(line);
+  });
+
+  it.each(['across runs', 'within one run'])('rejects repeated text %s even with a score exception', (kind) => {
+    const across = kind === 'across runs';
+    const opts = scored(seven(6.5), 3);
+    if (across) {
+      opts.beforeCommit = singleJudgeBase();
+      opts.beforeRun = beforeRun;
+    } else options.base = initRepo();
+    options.changedFiles = ['page-scores.json'];
+    const entry = record(opts);
+    const targets = across ? entry.before.judgeRun : [entry.judgeRun[1]];
+    for (const [i, target] of targets.entries()) {
+      const source = entry.judgeRun[i];
+      const file = path.join(root, target.path);
+      const header = fs.readFileSync(file, 'utf8').split('\n')[0];
+      const body = fs.readFileSync(path.join(root, source.path), 'utf8').split('\n').slice(1).join('\n');
+      const text = header + '\n' + body;
+      fs.writeFileSync(file, text);
+      target.sha256 = sha256Of(text);
+      target.column = source.column;
+    }
+    if (across) Object.assign(entry.before, { scores: entry.scores, mean: entry.mean });
+    saveScores(root, { 'a/page': entry });
+    commitFixture('repeat transcript bodies under the correct headers');
+    const problem = `::error::page-scores.json: a/page: judge run files ${entry.judgeRun[0].path} and ${targets[0].path} hold the same text`;
+    const result = run(options);
+    expect(result.exitCode).toBe(1);
+    expect(result.lines).toContain(problem);
+    granted();
+    options.changedFiles.push('scripts/check-page-scores.js');
+    const waived = run(options);
+    expect(waived.exitCode).toBe(1);
+    expect(waived.lines).toContain('::warning::score-exception granted; gate edits waived: scripts/check-page-scores.js.');
+    expect(waived.lines).toContain(problem);
   });
 
   const unneeded = 'has a before score but its previous record does not need one';

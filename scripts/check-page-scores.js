@@ -3,6 +3,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const {
   VDOCS, referencedPaths, evaluate, loadScores, belowFloor, RATCHET_SHARE, MEAN_FLOOR, docSource, groupOf, pageHash, pageContent,
+  repeatedText,
   meanOf, REQUIRED_CATEGORIES, OPTIONAL_CATEGORIES, RUNS_DIR, JUDGES, BEFORE_JUDGES, GROUPS, sha256Of, runPath, climbOf, runHeader, pageColumn, parseJudgeTable, runScores, scoredOptional,
 } = require('./lib/page-scores.js');
 
@@ -222,6 +223,7 @@ function checkIntegrity({ root, base, entries, baseEntries = baseScores(root, ba
     ) })) continue;
     const problem = entryProblem(entry, key);
     if (problem) { errors.push(`${key}: malformed entry (${problem})`); invalid.push(key); continue; }
+    const errorCount = errors.length;
     const group = entry.group === true;
     docs.push(...(group ? Object.keys(entry.pages) : [key]));
     for (const page of Object.keys(group && previous?.group && isPlain(previous.pages) ? previous.pages : {})) {
@@ -270,6 +272,18 @@ function checkIntegrity({ root, base, entries, baseEntries = baseScores(root, ba
         // Every hash input must be unchanged: the source, each import by its relative path, and each image.
         errors.push(`${key}: carried from ${old} but the page source changed`);
       }
+    }
+    if (errors.length !== errorCount || !Array.isArray(entry.judgeRun)) continue;
+    const runs = [];
+    for (const item of entry.judgeRun.concat(entry.before?.judgeRun || [])) {
+      if (!isPlain(item)) continue;
+      const { text } = committedRun(root, item.path, item.sha256);
+      if (text !== undefined) runs.push({ path: item.path, body: text.slice(text.indexOf('\n') + 1) });
+    }
+    const pair = repeatedText(runs.map(({ body }) => body));
+    if (pair) {
+      const [pathA, pathB] = pair.map((i) => runs[i].path);
+      errors.push(`${key}: judge run files ${pathA} and ${pathB} hold the same text`);
     }
   }
   // A committed transcript edited or deleted after recording fails its entry, even when page-scores.json is unchanged.
@@ -366,10 +380,14 @@ function run({ root, changedFiles, event, exceptionEvents, now, base, issueLooku
         } else if (run.length) {
           // Two-judge entries stored the lower score. Compare medians using the base's own transcripts.
           try {
-            const texts = run.map(({ path }) => execFileSync('git', ['show', `${base}:${path}`],
-              { cwd: root, stdio: 'pipe', encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').slice(1).join('\n'));
+            const texts = run.map(({ path, sha256 }) => {
+              const bytes = execFileSync('git', ['show', `${base}:${path}`],
+                { cwd: root, stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 });
+              if (sha256Of(bytes) !== sha256) throw new Error('base transcript sha256 mismatch');
+              return bytes.toString('utf8').split('\n').slice(1).join('\n');
+            });
             before = meanOf(runScores(texts, run.map(({ column }) => column), Object.keys(previous.scores)));
-          } catch { /* Keep the stored scores if the base transcripts cannot be read or parsed. */ }
+          } catch { /* Keep the stored scores if the base transcripts cannot be read or parsed, or their sha256 differs. */ }
         }
       }
       if (result.status !== 'no old score' && Math.round((before - mean) * 100) > Math.round(MEAN_DROP * 100)) {

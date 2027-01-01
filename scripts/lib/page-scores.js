@@ -89,6 +89,15 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+function repeatedText(texts) {
+  const normalized = texts.map((text) => text.replaceAll('\r\n', '\n').trim());
+  for (const [j, text] of normalized.entries()) {
+    const i = normalized.indexOf(text);
+    if (i < j) return [i, j];
+  }
+  return null;
+}
+
 // Per-category median across the judges' transcripts.
 function runScores(texts, columns, categories) {
   const parsed = texts.map((text, i) => parseJudgeTable(text, columns[i], categories));
@@ -237,5 +246,5 @@ function evaluate(root, doc, entries) {
 module.exports = {
   VDOCS, IMG, IMG_ROOTS, SCORES_FILE, MEAN_FLOOR, CATEGORY_FLOOR, RATCHET_SHARE, GROUPS, CATEGORY_KEYWORDS, REQUIRED_CATEGORIES, resolveCommit,
   OPTIONAL_CATEGORIES, docSource, referencedPaths, hashInputs, pageHash, pageContent, groupOf, loadScores, saveScores, meanOf, belowFloor, evaluate,
-  RUNS_DIR, JUDGES, BEFORE_JUDGES, median, sha256Of, runPath, climbOf, runHeader, pageColumn, parseJudgeTable, runScores, scoredOptional,
+  RUNS_DIR, JUDGES, BEFORE_JUDGES, median, sha256Of, runPath, climbOf, runHeader, pageColumn, parseJudgeTable, runScores, scoredOptional, repeatedText,
 };

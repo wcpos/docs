@@ -5,7 +5,7 @@ const { execFileSync, spawnSync } = require('child_process');
 const {
   VDOCS, SCORES_FILE, docSource, referencedPaths, hashInputs, pageHash, pageContent, groupOf,
   loadScores, saveScores, median, meanOf, belowFloor, evaluate, resolveCommit,
-  REQUIRED_CATEGORIES, sha256Of, climbOf, runHeader, pageColumn, parseJudgeTable, runScores,
+  REQUIRED_CATEGORIES, sha256Of, climbOf, runHeader, pageColumn, parseJudgeTable, runScores, repeatedText,
 } = require('../lib/page-scores');
 const { recordFromGate, recordGroup, seed, carry, prune } = require('../record-page-score');
 
@@ -366,12 +366,33 @@ describe('recording scores', () => {
     expect(loadScores(root)).toEqual({});
   });
 
+  it('refuses one folder for both runs without writing either run or the scores', () => {
+    const file = path.join(run, 'opus-a.md');
+    expect(() => recordFromGate({ root, commit: 'HEAD', doc: 'a/page', gate, climb: 'a__page', run, beforeRun: run, beforeCommit: 'HEAD' }))
+      .toThrow(`${file} and ${file} hold the same text: every judge run needs its own transcript`);
+    expect(fs.existsSync(path.join(root, 'page-scores/runs'))).toBe(false);
+    expect(fs.existsSync(path.join(root, SCORES_FILE))).toBe(false);
+  });
+
+  it('refuses one text for two judges without writing the run or the scores', () => {
+    const dir = path.join(root, 'repeated');
+    fs.cpSync(run, dir, { recursive: true });
+    const fileA = path.join(dir, 'opus-b.md');
+    const fileB = path.join(dir, 'opus-c.md');
+    fs.copyFileSync(fileA, fileB);
+    const repeatedGate = { ...gate, scores: { a: A, b: B, c: B } };
+    expect(() => recordFromGate({ root, commit: 'HEAD', doc: 'a/page', gate: repeatedGate, climb: 'a__page', run: dir }))
+      .toThrow(`${fileA} and ${fileB} hold the same text: every judge run needs its own transcript`);
+    expect(fs.existsSync(path.join(root, 'page-scores/runs'))).toBe(false);
+    expect(fs.existsSync(path.join(root, SCORES_FILE))).toBe(false);
+  });
+
   it('writes neither run when before-run lacks opus-c.md', () => {
     const beforeRun = path.join(root, 'old');
     fs.mkdirSync(beforeRun);
     for (const judge of ['opus-a', 'opus-b']) fs.writeFileSync(path.join(beforeRun, judge + '.md'), transcript(judge));
     expect(() => recordFromGate({ root, commit: 'HEAD', doc: 'a/page', gate, climb: 'a__page', run, beforeRun, beforeCommit: 'HEAD' }))
-      .toThrow(`--run ${beforeRun} needs opus-a.md, opus-b.md and opus-c.md`);
+      .toThrow(`--before-run ${beforeRun} needs opus-a.md, opus-b.md and opus-c.md`);
     expect(fs.existsSync(path.join(root, 'page-scores'))).toBe(false);
     expect(fs.existsSync(path.join(root, SCORES_FILE))).toBe(false);
   });
@@ -388,10 +409,15 @@ describe('recording scores', () => {
   });
 
   it('accepts both before flags on the command line for a page and refuses them with --group', () => {
+    const beforeRun = path.join(root, 'old');
+    fs.mkdirSync(beforeRun);
+    for (const judge of ['opus-a', 'opus-b', 'opus-c']) {
+      fs.writeFileSync(path.join(beforeRun, judge + '.md'), transcript(judge) + `\nBefore: ${judge}\n`);
+    }
     const gateFile = path.join(root, 'gate.json');
     fs.writeFileSync(gateFile, JSON.stringify(gate));
     const args = [path.resolve(__dirname, '../record-page-score.js'), '--root', root, '--gate', gateFile,
-      '--commit', 'HEAD', '--run', run, '--before-run', run, '--before-commit', 'HEAD'];
+      '--commit', 'HEAD', '--run', run, '--before-run', beforeRun, '--before-commit', 'HEAD'];
     const group = spawnSync(process.execPath, [...args, '--group', 'error-codes', '--climb', 'error-codes',
       '--sample', 'error-codes/E1'], { encoding: 'utf8' });
     expect(group.status).toBe(1);
@@ -451,7 +477,7 @@ describe('recording scores', () => {
       fs.mkdirSync(path.join(root, 'half'));
       fs.writeFileSync(path.join(root, 'half/opus-a.md'), transcript('opus-a'));
       return { ...options, run: path.join(root, 'half') };
-    }, 'needs opus-a.md, opus-b.md and opus-c.md'],
+    }, () => `--run ${path.join(root, 'half')} needs opus-a.md, opus-b.md and opus-c.md`],
     ['a gate mismatch', (options) => ({ ...options, gate: { ...gate, scores: { a: A, b: { ...B, 'task clarity': 7.5 }, c: C } } }),
       'judge files do not match the gate scores: task clarity 8.5 vs 8'],
     ['a Baseline first column', baselineFirst,
@@ -581,6 +607,17 @@ describe('score persistence and CLI', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toBe('Cannot record gate state: revert\n');
     expect(result.stdout).toBe('');
+  });
+});
+
+describe('repeatedText', () => {
+  it.each([
+    ['no pair', ['first', 'second', 'third'], null],
+    ['a pair', ['first', 'second', 'third', 'second'], [1, 3]],
+    ['line endings and outer white space', [' \ta\r\nb\r\nc\n', 'other', 'a\nb\nc  '], [0, 2]],
+    ['one different digit', ['score 8.5', 'score 8.6'], null],
+  ])('compares texts with %s', (name, texts, expected) => {
+    expect(repeatedText(texts)).toEqual(expected);
   });
 });
 
