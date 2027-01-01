@@ -48,6 +48,11 @@ own run. Old one-judge records are scored again by that model before any compari
 another one. The gate cannot tell which model wrote a transcript. If the judge model ever changes, this rule
 must change first: a three-judge record cannot carry a `before` score today.
 
+The limit of 0.4 is looser than it looks. Simulated from real repeat scores, with three judges on both sides:
+
+- A page that really got 0.5 worse still passes about 1 time in 3.
+- A page that did not change still fails 2% to 5% of the time.
+
 One judge call reads about 230,000 tokens, about 165,000 from the cache. Three judges read about 690,000
 tokens for the recorded round. Scoring the old version costs the same again. Earlier rounds still use one judge.
 
