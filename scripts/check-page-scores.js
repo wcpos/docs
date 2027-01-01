@@ -3,13 +3,14 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const {
   VDOCS, referencedPaths, evaluate, loadScores, belowFloor, RATCHET_SHARE, MEAN_FLOOR, docSource, groupOf, pageHash, pageContent,
-  meanOf, REQUIRED_CATEGORIES, OPTIONAL_CATEGORIES, RUNS_DIR, JUDGES, GROUPS, sha256Of, runPath, climbOf, runHeader, pageColumn, parseJudgeTable, runScores, scoredOptional,
+  meanOf, REQUIRED_CATEGORIES, OPTIONAL_CATEGORIES, RUNS_DIR, JUDGES, BEFORE_JUDGES, GROUPS, sha256Of, runPath, climbOf, runHeader, pageColumn, parseJudgeTable, runScores, scoredOptional,
 } = require('./lib/page-scores.js');
 
 // Warn-only before this UTC date, then failures exit 1 (front desk ruling 2026-11-12: required from 2026-11-16).
 const ENFORCE_FROM = '2026-11-16';
 // Ratchet ruled by the front desk 2026-11-12: a changed entry's mean may drop at most this far below its previous record.
-const MEAN_DROP = 0.3;
+// Front desk ruling 2027-01-01 after measuring judge noise (wcpos/docs#1217).
+const MEAN_DROP = 0.4;
 // A passing page made stale by an edit warns this many days from its stale-since date, then fails until re-scored (ruling 2026-11-12).
 const STALE_DAYS = 7;
 const EXCEPTION_LABEL = 'score-exception';
@@ -153,12 +154,12 @@ function committedRun(root, file, sha256) {
 }
 
 // The first problem binding entry `doc` (a doc or group key) to its committed Opus judge transcripts, or null.
-function judgeRunProblem(root, doc, entry) {
+function judgeRunProblem(root, doc, entry, judges = JUDGES) {
   const run = entry.judgeRun;
-  if (!Array.isArray(run) || run.length !== JUDGES.length || !run.every((item, i) => isPlain(item) && item.judge === JUDGES[i])) {
+  if (!Array.isArray(run) || run.length !== judges.length || !run.every((item, i) => isPlain(item) && item.judge === judges[i])) {
     return 'no judge run';
   }
-  if (!same(entry.judges, JUDGES)) return 'judges differ from the judge run';
+  if (!same(entry.judges, judges)) return 'judges differ from the judge run';
   if (entry.climb !== climbOf(doc)) return `climb ${entry.climb} is not this page's (${climbOf(doc)})`;
   const texts = [];
   for (const { judge, path: file, sha256, column } of run) {
@@ -181,6 +182,24 @@ function judgeRunProblem(root, doc, entry) {
   const recomputed = runScores(texts, run.map(({ column }) => column), categories);
   const key = categories.find((category) => entry.scores[category] !== recomputed[category]);
   return key === undefined ? null : `scores differ from the judge run (${key}: ${entry.scores[key]} vs ${recomputed[key]})`;
+}
+
+function beforeProblem({ root, base, doc, entry, previous }) {
+  const { before, climb, round } = entry;
+  if (before === undefined) return null;
+  if (entry.group || !previous || Array.isArray(previous.judgeRun)) return 'has a before score but its previous record does not need one';
+  const problem = entryProblem(isPlain(before) ? { ...before, hash: previous.hash } : before, doc);
+  if (problem) return `malformed before score (${problem})`;
+  const { commit } = before;
+  try {
+    if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/i.test(commit)) throw new Error();
+    execFileSync('git', ['merge-base', '--is-ancestor', commit, base], { cwd: root, stdio: 'pipe' });
+  } catch { return "before commit is not in the base's history"; }
+  if (!docSource(root, doc, commit) || pageHash(root, doc, commit) !== previous.hash) {
+    return 'before commit is not the version the previous record was for';
+  }
+  const issue = judgeRunProblem(root, doc, { ...before, climb, round, judges: BEFORE_JUDGES }, BEFORE_JUDGES);
+  return issue ? `before: ${issue}` : null;
 }
 
 function checkIntegrity({ root, base, entries, baseEntries = baseScores(root, base).entries, changedFiles = [] }) {
@@ -232,7 +251,7 @@ function checkIntegrity({ root, base, entries, baseEntries = baseScores(root, ba
       continue;
     }
     if (!old) {
-      const problem = judgeRunProblem(root, key, entry);
+      const problem = judgeRunProblem(root, key, entry) || beforeProblem({ root, base, doc: key, entry, previous });
       if (problem) errors.push(`${key}: ${problem}`);
     } else {
       if (previous) {
@@ -243,7 +262,7 @@ function checkIntegrity({ root, base, entries, baseEntries = baseScores(root, ba
         errors.push(`${key}: carried from ${old} but the old entry is still present`);
       } else if (docSource(root, old)) {
         errors.push(`${key}: carried from ${old} but ${old} still exists`);
-      } else if (['scores', 'mean', 'round', 'climb', 'judged', 'judges', 'judgeRun'].some((field) => !same(entry[field], baseEntries[old][field]))) {
+      } else if (['scores', 'mean', 'round', 'climb', 'judged', 'judges', 'judgeRun', 'before'].some((field) => !same(entry[field], baseEntries[old][field]))) {
         errors.push(`${key}: carried from ${old} but its scores differ`);
       } else if (docSource(root, old, base) && pageHash(root, old, base) !== baseEntries[old].hash) {
         errors.push(`${key}: carried from ${old} but that entry was already stale on the base`);
@@ -256,7 +275,7 @@ function checkIntegrity({ root, base, entries, baseEntries = baseScores(root, ba
   // A committed transcript edited or deleted after recording fails its entry, even when page-scores.json is unchanged.
   for (const [key, entry] of Object.entries(entries)) {
     if (!isPlain(entry) || !Array.isArray(entry.judgeRun) || invalid.includes(key)) continue;
-    for (const item of entry.judgeRun) {
+    for (const item of entry.judgeRun.concat(entry.before?.judgeRun || [])) {
       if (!isPlain(item) || !changedFiles.includes(item.path)) continue;
       const { problem } = committedRun(root, item.path, item.sha256);
       if (problem && !errors.includes(`${key}: ${problem}`)) errors.push(`${key}: ${problem}`);
@@ -335,8 +354,25 @@ function run({ root, changedFiles, event, exceptionEvents, now, base, issueLooku
       // R2: a changed entry below the floor warns unless its mean drops more than MEAN_DROP from the previous record.
       const previous = baseEntries[entry.carriedFrom || groupOf(doc) || doc];
       const mean = meanOf(entry.scores);
-      const before = isPlain(previous?.scores) && Object.values(previous.scores).some(Number.isFinite) ? meanOf(previous.scores) : NaN;
-      if (Math.round((before - mean) * 100) > Math.round(MEAN_DROP * 100)) {
+      let before = isPlain(previous?.scores) && Object.values(previous.scores).some(Number.isFinite) ? meanOf(previous.scores) : NaN;
+      if (!entry.carriedFrom && Number.isFinite(before)) {
+        const run = previous.judgeRun;
+        if (!Array.isArray(run)) {
+          if (entryProblem({ ...entry.before, hash: previous.hash }, doc)) {
+            fails = true;
+            result.status = 'no old score';
+            result.reasons = ['the previous record came from one judge: score that version with three judges too (--before-run, --before-commit)'];
+          } else before = meanOf(entry.before.scores);
+        } else if (run.length) {
+          // Two-judge entries stored the lower score. Compare medians using the base's own transcripts.
+          try {
+            const texts = run.map(({ path }) => execFileSync('git', ['show', `${base}:${path}`],
+              { cwd: root, stdio: 'pipe', encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').slice(1).join('\n'));
+            before = meanOf(runScores(texts, run.map(({ column }) => column), Object.keys(previous.scores)));
+          } catch { /* Keep the stored scores if the base transcripts cannot be read or parsed. */ }
+        }
+      }
+      if (result.status !== 'no old score' && Math.round((before - mean) * 100) > Math.round(MEAN_DROP * 100)) {
         fails = true;
         result.status = 'drop';
         result.reasons = [`mean ${mean} is more than ${MEAN_DROP} below the previous ${before}`];

@@ -4,14 +4,14 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const {
   VDOCS, SCORES_FILE, docSource, referencedPaths, hashInputs, pageHash, pageContent, groupOf,
-  loadScores, saveScores, meanOf, belowFloor, evaluate, resolveCommit,
+  loadScores, saveScores, median, meanOf, belowFloor, evaluate, resolveCommit,
   REQUIRED_CATEGORIES, sha256Of, climbOf, runHeader, pageColumn, parseJudgeTable, runScores,
 } = require('../lib/page-scores');
 const { recordFromGate, recordGroup, seed, carry, prune } = require('../record-page-score');
 
 const fixtures = path.join(__dirname, 'fixtures/page-scores');
 const fixture = path.join(fixtures, 'repo');
-// The fixture judge run: opus-a heads the page column "Tips (page)", opus-b "Page".
+// The fixture judge run: opus-a heads the page column "Tips (page)", opus-b and opus-c "Page".
 const run = path.join(fixtures, 'runs');
 const transcript = (judge) => fs.readFileSync(path.join(run, `${judge}.md`), 'utf8');
 // A transcript as the recorder stores it for entry `key`: behind its header line.
@@ -19,8 +19,9 @@ const stored = (key, judge) => `${runHeader({ doc: key, climb: climbOf(key), rou
 const scores = (...values) => Object.fromEntries(REQUIRED_CATEGORIES.map((key, i) => [key, values[i]]));
 const A = scores(8, 8.5, 9, 8, 9, 8.5, 9);
 const B = scores(8.5, 8, 8.5, 9, 8, 9, 8);
-const MIN = scores(8, 8, 8.5, 8, 8, 8.5, 8);
-const gate = { state: 'continue', round: 17, scores: { a: A, b: B } };
+const C = scores(9, 7, 8, 8.5, 8.5, 9, 8.5);
+const MEDIAN = scores(8.5, 8, 8.5, 8.5, 8.5, 9, 8.5);
+const gate = { state: 'continue', round: 17, scores: { a: A, b: B, c: C } };
 const judged = '2026-11-12';
 let root;
 
@@ -252,6 +253,15 @@ describe('score maintenance', () => {
 });
 
 describe('score floors and evaluation', () => {
+  it.each([
+    [[10, 2, 8], 8],
+    [[10, 8, 2, 5], 6.5],
+  ])('median sorts unsorted odd and even inputs numerically without changing %j', (values, expected) => {
+    const original = [...values];
+    expect(median(values)).toBe(expected);
+    expect(values).toEqual(original);
+  });
+
   it.each([{}, undefined])('rejects empty or missing scores: %j', (scores) => {
     expect(belowFloor(scores)).toEqual(['no scores']);
   });
@@ -291,7 +301,7 @@ describe('recording scores', () => {
 
   it('refuses judges with no categories without saving an entry', () => {
     expect(() => recordFromGate({
-      root, commit: 'HEAD', doc: 'a/page', gate: { ...gate, scores: { a: {}, b: {} } }, climb: 'x',
+      root, commit: 'HEAD', doc: 'a/page', gate: { ...gate, scores: { a: {}, b: {}, c: {} } }, climb: 'x',
     })).toThrow('Gate scores have no categories');
     expect(loadScores(root)).toEqual({});
   });
@@ -306,18 +316,19 @@ describe('recording scores', () => {
     expect(stdout).toHaveBeenCalledWith('seeded 0, skipped 1');
   });
 
-  it('min-merges judges, copies the transcripts and preserves existing entries', () => {
+  it('takes per-category medians, copies the transcripts and preserves existing entries', () => {
     saveScores(root, { existing: { scores: { x: 9 } } });
     const entry = recordFromGate({ root, commit: 'HEAD', doc: 'a/page', gate, climb: 'a__page', judged, run });
     expect(entry).toEqual({
       hash: pageHash(root, 'a/page'), judged, round: 17,
-      judges: ['opus-a', 'opus-b'], scores: MIN, mean: 8.14, climb: 'a__page', commit: resolveCommit(root, 'HEAD'),
+      judges: ['opus-a', 'opus-b', 'opus-c'], scores: MEDIAN, mean: 8.5, climb: 'a__page', commit: resolveCommit(root, 'HEAD'),
       judgeRun: [
         { judge: 'opus-a', path: 'page-scores/runs/a__page/r17/opus-a.md', sha256: sha256Of(stored('a/page', 'opus-a')), column: 'Tips (page)' },
         { judge: 'opus-b', path: 'page-scores/runs/a__page/r17/opus-b.md', sha256: sha256Of(stored('a/page', 'opus-b')), column: 'Page' },
+        { judge: 'opus-c', path: 'page-scores/runs/a__page/r17/opus-c.md', sha256: sha256Of(stored('a/page', 'opus-c')), column: 'Page' },
       ],
     });
-    for (const judge of ['opus-a', 'opus-b']) {
+    for (const judge of ['opus-a', 'opus-b', 'opus-c']) {
       const file = fs.readFileSync(path.join(root, `page-scores/runs/a__page/r17/${judge}.md`), 'utf8');
       expect(file).toBe(stored('a/page', judge));
       expect(file.split('\n')[0]).toBe(`<!-- page-scores run: doc=a/page climb=a__page round=17 judge=${judge} -->`);
@@ -325,16 +336,83 @@ describe('recording scores', () => {
     expect(loadScores(root)).toEqual({ existing: { scores: { x: 9 } }, 'a/page': entry });
   });
 
+  it('records before medians, paths, headers and optional scores with gate judges in any order', () => {
+    const beforeRun = path.join(root, 'old');
+    fs.mkdirSync(beforeRun);
+    const judges = ['opus-a', 'opus-b', 'opus-c'];
+    const bodies = judges.map((judge, i) => transcript(judge).replace('| **Average** |',
+      `| Admin setup | ${[5, 9, 7][i]} | 6 | 9 |\n| **Average** |`));
+    judges.forEach((judge, i) => fs.writeFileSync(path.join(beforeRun, judge + '.md'), bodies[i]));
+    const entry = recordFromGate({ root, commit: 'HEAD', doc: 'a/page', climb: 'a__page', run, beforeRun,
+      beforeCommit: 'HEAD', gate: { ...gate, scores: { c: C, a: A, b: B } } });
+    expect(entry.judges).toEqual(judges);
+    expect(entry.before).toEqual({
+      commit: resolveCommit(root, 'HEAD'), scores: { ...MEDIAN, 'admin setup': 7 }, mean: 8.31,
+      judgeRun: judges.map((name, i) => {
+        const judge = 'before-' + name;
+        const file = `page-scores/runs/a__page/r17/${judge}.md`;
+        const text = `<!-- page-scores run: doc=a/page climb=a__page round=17 judge=${judge} -->\n${bodies[i]}`;
+        expect(fs.readFileSync(path.join(root, file), 'utf8')).toBe(text);
+        return { judge, path: file, sha256: sha256Of(text), column: i ? 'Page' : 'Tips (page)' };
+      }),
+    });
+    expect(loadScores(root)['a/page']).toEqual(entry);
+  });
+
+  it.each([{ beforeRun: run }, { beforeCommit: 'HEAD' }])('refuses a lone before option %j', (option) => {
+    expect(() => recordFromGate({ root, commit: 'HEAD', doc: 'a/page', gate, climb: 'a__page', run, ...option }))
+      .toThrow('--before-run and --before-commit go together');
+    expect(fs.existsSync(path.join(root, 'page-scores'))).toBe(false);
+    expect(loadScores(root)).toEqual({});
+  });
+
+  it('writes neither run when before-run lacks opus-c.md', () => {
+    const beforeRun = path.join(root, 'old');
+    fs.mkdirSync(beforeRun);
+    for (const judge of ['opus-a', 'opus-b']) fs.writeFileSync(path.join(beforeRun, judge + '.md'), transcript(judge));
+    expect(() => recordFromGate({ root, commit: 'HEAD', doc: 'a/page', gate, climb: 'a__page', run, beforeRun, beforeCommit: 'HEAD' }))
+      .toThrow(`--run ${beforeRun} needs opus-a.md, opus-b.md and opus-c.md`);
+    expect(fs.existsSync(path.join(root, 'page-scores'))).toBe(false);
+    expect(fs.existsSync(path.join(root, SCORES_FILE))).toBe(false);
+  });
+
+  it('refuses a before commit without the page before writing either run', () => {
+    const beforeCommit = resolveCommit(root, 'HEAD');
+    fs.writeFileSync(path.join(root, VDOCS, 'new.mdx'), '# New');
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-qm', 'new'], { cwd: root });
+    expect(() => recordFromGate({ root, commit: 'HEAD', doc: 'new', gate, climb: 'new', run, beforeRun: run, beforeCommit }))
+      .toThrow(`No source for doc at ${beforeCommit}: new`);
+    expect(fs.existsSync(path.join(root, 'page-scores'))).toBe(false);
+    expect(loadScores(root)).toEqual({});
+  });
+
+  it('accepts both before flags on the command line for a page and refuses them with --group', () => {
+    const gateFile = path.join(root, 'gate.json');
+    fs.writeFileSync(gateFile, JSON.stringify(gate));
+    const args = [path.resolve(__dirname, '../record-page-score.js'), '--root', root, '--gate', gateFile,
+      '--commit', 'HEAD', '--run', run, '--before-run', run, '--before-commit', 'HEAD'];
+    const group = spawnSync(process.execPath, [...args, '--group', 'error-codes', '--climb', 'error-codes',
+      '--sample', 'error-codes/E1'], { encoding: 'utf8' });
+    expect(group.status).toBe(1);
+    expect(group.stderr).toBe('--before-run is for a single page\n');
+    expect(fs.existsSync(path.join(root, 'page-scores'))).toBe(false);
+    expect(loadScores(root)).toEqual({});
+    execFileSync(process.execPath, [...args, '--doc', 'a/page', '--climb', 'a__page']);
+    expect(loadScores(root)['a/page'].before).toMatchObject({ commit: resolveCommit(root, 'HEAD'), scores: MEDIAN, mean: 8.5 });
+  });
+
   it('takes the first score column, whatever its header, and has no column flags', () => {
     const split = path.join(root, 'split-run');
     fs.mkdirSync(split);
     fs.writeFileSync(path.join(split, 'opus-a.md'), transcript('opus-a'));
+    fs.writeFileSync(path.join(split, 'opus-c.md'), transcript('opus-c'));
     fs.writeFileSync(path.join(split, 'opus-b.md'), transcript('opus-b').replace('**Page**', 'Tips'));
     const gateFile = path.join(root, 'gate.json');
     fs.writeFileSync(gateFile, JSON.stringify(gate));
     execFileSync(process.execPath, [path.resolve(__dirname, '../record-page-score.js'), '--root', root, '--commit', 'HEAD',
       '--doc', 'a/page', '--gate', gateFile, '--climb', 'a__page', '--run', split]);
-    expect(loadScores(root)['a/page'].judgeRun.map(({ column }) => column)).toEqual(['Tips (page)', 'Tips']);
+    expect(loadScores(root)['a/page'].judgeRun.map(({ column }) => column)).toEqual(['Tips (page)', 'Tips', 'Page']);
     expect(fs.readFileSync(path.resolve(__dirname, '../record-page-score.js'), 'utf8')).not.toContain('column-');
   });
 
@@ -359,20 +437,23 @@ describe('recording scores', () => {
     fs.mkdirSync(path.join(root, 'baseline-first'));
     fs.writeFileSync(path.join(root, 'baseline-first/opus-a.md'), transcript('opus-b').replace('**Page** | Baseline', 'Baseline | **Page**'));
     fs.writeFileSync(path.join(root, 'baseline-first/opus-b.md'), transcript('opus-b'));
+    fs.writeFileSync(path.join(root, 'baseline-first/opus-c.md'), transcript('opus-c'));
     return { ...options, run: path.join(root, 'baseline-first') };
   };
   it.each([
     ['a missing run', (options) => ({ ...options, run: undefined }),
-      '--run <judge run dir with opus-a.md and opus-b.md> is required'],
+      '--run <judge run dir with opus-a.md, opus-b.md and opus-c.md> is required'],
     ['gate judges a and fable', (options) => ({ ...options, gate: { ...gate, scores: { a: A, fable: B } } }),
-      'gate scores must come from Opus judges a and b, not a, fable'],
+      'gate scores must come from Opus judges a, b and c, not a, fable'],
+    ['only two judges', (options) => ({ ...options, gate: { ...gate, scores: { a: A, b: B } } }),
+      'gate scores must come from Opus judges a, b and c, not a, b'],
     ['a missing opus-b.md', (options) => {
       fs.mkdirSync(path.join(root, 'half'));
       fs.writeFileSync(path.join(root, 'half/opus-a.md'), transcript('opus-a'));
       return { ...options, run: path.join(root, 'half') };
-    }, 'needs opus-a.md and opus-b.md'],
-    ['a gate mismatch', (options) => ({ ...options, gate: { ...gate, scores: { a: A, b: { ...B, 'task clarity': 7.5 } } } }),
-      'judge files do not match the gate scores: task clarity 8 vs 7.5'],
+    }, 'needs opus-a.md, opus-b.md and opus-c.md'],
+    ['a gate mismatch', (options) => ({ ...options, gate: { ...gate, scores: { a: A, b: { ...B, 'task clarity': 7.5 }, c: C } } }),
+      'judge files do not match the gate scores: task clarity 8.5 vs 8'],
     ['a Baseline first column', baselineFirst,
       () => `cannot find the page column in ${path.join(root, 'baseline-first/opus-a.md')}`],
     ['an existing target with other content', otherTarget,
@@ -392,7 +473,7 @@ describe('recording scores', () => {
   it('recorder refuses gate scores that drop an admin setup row the judge files carry', () => {
     const admin = path.join(root, 'admin-run');
     fs.mkdirSync(admin);
-    for (const judge of ['opus-a', 'opus-b']) {
+    for (const judge of ['opus-a', 'opus-b', 'opus-c']) {
       fs.writeFileSync(path.join(admin, `${judge}.md`), transcript(judge).replace('| **Average** |', '| **Admin setup** | 5 | 6 | 9 |\n| **Average** |'));
     }
     const message = 'judge files score admin setup but the gate scores have none';
@@ -409,7 +490,7 @@ describe('recording scores', () => {
     expect(loadScores(root)).toEqual({});
   });
 
-  it.each([{}, { a: { x: 8 }, b: { y: 9 } }, { a: { x: 8 }, b: { x: 9, y: 9 } }])(
+  it.each([{}, { a: { x: 8 }, b: { y: 9 }, c: { x: 8 } }, { a: { x: 8 }, b: { x: 9, y: 9 }, c: { x: 8 } }])(
     'refuses empty or incomplete judge scores: %j', (scores) => {
       expect(() => recordFromGate({ root, commit: 'HEAD', doc: 'a/page', gate: { ...gate, scores }, climb: 'x' }))
         .toThrow(/empty|missing/);
@@ -433,9 +514,9 @@ describe('recording scores', () => {
       group: true, pages: {
         'error-codes/E1': pageHash(root, 'error-codes/E1'),
         'error-codes/E2': pageHash(root, 'error-codes/E2'),
-      }, sample: ['error-codes/E1'], judged, round: 17, judges: ['opus-a', 'opus-b'],
-      scores: MIN, mean: 8.14, climb: 'error-codes', commit: resolveCommit(root, 'HEAD'),
-      judgeRun: ['opus-a', 'opus-b'].map((judge) => ({ judge, path: `page-scores/runs/error-codes/r17/${judge}.md`,
+      }, sample: ['error-codes/E1'], judged, round: 17, judges: ['opus-a', 'opus-b', 'opus-c'],
+      scores: MEDIAN, mean: 8.5, climb: 'error-codes', commit: resolveCommit(root, 'HEAD'),
+      judgeRun: ['opus-a', 'opus-b', 'opus-c'].map((judge) => ({ judge, path: `page-scores/runs/error-codes/r17/${judge}.md`,
         sha256: sha256Of(stored('error-codes', judge)), column: judge === 'opus-a' ? 'Tips (page)' : 'Page' })),
     });
     expect(fs.readFileSync(path.join(root, 'page-scores/runs/error-codes/r17/opus-a.md'), 'utf8').split('\n')[0])
@@ -508,7 +589,9 @@ describe('judge transcripts', () => {
     expect(parseJudgeTable(transcript('opus-a'), 'Tips (page)', REQUIRED_CATEGORIES)).toEqual(A);
     expect(parseJudgeTable(transcript('opus-b'), 'Page', REQUIRED_CATEGORIES)).toEqual(B);
     expect(parseJudgeTable(transcript('opus-a'), 'Baseline', ['visuals', 'language'])).toEqual({ visuals: 5, language: 6.5 });
-    expect(runScores([transcript('opus-a'), transcript('opus-b')], ['Tips (page)', 'Page'], REQUIRED_CATEGORIES)).toEqual(MIN);
+    expect(parseJudgeTable(transcript('opus-c'), 'Page', REQUIRED_CATEGORIES)).toEqual(C);
+    expect(runScores([transcript('opus-a'), transcript('opus-b'), transcript('opus-c')],
+      ['Tips (page)', 'Page', 'Page'], REQUIRED_CATEGORIES)).toEqual(MEDIAN);
   });
 
   const table = (...lines) => ['Intro', ...lines, ''].join('\n');

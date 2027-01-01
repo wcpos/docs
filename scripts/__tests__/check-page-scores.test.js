@@ -23,8 +23,9 @@ const seven = (value, overrides = {}) => ({
   ...Object.fromEntries(REQUIRED_CATEGORIES.map((key) => [key, value])), ...overrides,
 });
 const PASS = seven(8.5, { 'task clarity': 8 });
-const gate = { round: 2, state: 'keep', scores: { a: PASS, b: PASS } };
+const gate = { round: 2, state: 'keep', scores: { a: PASS, b: PASS, c: PASS } };
 const recording = { doc: 'a/page', gate, climb: 'a__page', commit: 'HEAD' };
+const beforeRun = path.join(fixtures, 'runs'); // median mean 8.5
 const groupRecording = { ...recording, climb: 'error-codes', group: 'error-codes', sample: ['error-codes/E1'] };
 const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
 function commitFixture(message, date, add = true) {
@@ -332,7 +333,7 @@ describe('malformed entries', () => {
     expect(entryProblem({ hash: pageHash(root, 'a/page'), scores, mean: meanOf(scores) }, 'a/page')).toBeNull();
   });
   it('rejects a stored mean that differs from the scores', () => {
-    const entry = record({ ...recording, gate: { ...gate, scores: { a: seven(8), b: seven(8) } } });
+    const entry = record({ ...recording, gate: { ...gate, scores: { a: seven(8), b: seven(8), c: seven(8) } } });
     saveScores(root, { 'a/page': { ...entry, mean: 8.36 } });
     const result = run(options);
     expect(result.exitCode).toBe(1);
@@ -517,9 +518,9 @@ describe('score integrity', () => {
     expect(result.lines.filter((line) => line.startsWith('::error::page-scores.json')))
       .toEqual(['::error::page-scores.json: a/renamed: carried from a/page but that entry was already stale on the base']);
   });
-  it.each(['valid', 'scores', 'judge run', 'source', 'missing base', 'old present'])(
+  it.each(['valid', 'scores', 'judge run', 'before preserved', 'before changed', 'source', 'missing base', 'old present'])(
     'checks carried entries: %s', (kind) => {
-      const old = record();
+      const old = kind.startsWith('before') ? record({ ...recording, beforeRun, beforeCommit: 'HEAD' }) : record();
       options.base = commitFixture('score before rename');
       git('mv', `${VDOCS}/a/page.mdx`, `${VDOCS}/a/renamed.mdx`);
       if (kind === 'source') fs.appendFileSync(path.join(root, VDOCS, 'a/renamed.mdx'), '\nEdited');
@@ -529,16 +530,20 @@ describe('score integrity', () => {
       if (kind === 'scores') { entry.scores.accuracy = 9; entry.mean = meanOf(entry.scores); }
       if (kind === 'missing base') entry.carriedFrom = 'nope';
       if (kind === 'judge run') entry.judgeRun[0].column = 'Edited';
+      if (kind === 'before preserved') expect(entry.before).toEqual(old.before);
+      if (kind === 'before changed') entry.before.judgeRun[0].column = 'Edited';
       if (kind === 'valid') expect(entry.judgeRun).toEqual(old.judgeRun);
       if (kind === 'old present') entries['a/page'] = old;
       entries['a/renamed'] = entry;
       saveScores(root, entries);
       const reasons = { scores: 'its scores differ', 'judge run': 'its scores differ', source: 'the page source changed',
+        'before changed': 'its scores differ',
         'missing base': 'that entry is not on the base', 'old present': 'the old entry is still present' };
       const result = run(options);
-      expect(result.exitCode).toBe(kind === 'valid' ? 0 : 1);
+      const valid = kind === 'valid' || kind === 'before preserved';
+      expect(result.exitCode).toBe(valid ? 0 : 1);
       expect(result.lines).toContain('a/renamed: ok');
-      expect(result.lines.filter((line) => line.startsWith('::error::page-scores.json'))).toEqual(kind === 'valid'
+      expect(result.lines.filter((line) => line.startsWith('::error::page-scores.json'))).toEqual(valid
         ? [] : [`::error::page-scores.json: a/renamed: carried from ${entry.carriedFrom} but ${reasons[kind]}`]);
     });
   // Moves entry `old` to `doc` as carry would, without the recorder's refusals.
@@ -583,7 +588,7 @@ describe('score integrity', () => {
   });
   it('rejects a carry onto a page that already has a score on the base', () => {
     const scored = (doc, value) => ({ ...recording, doc, climb: doc.replace('/', '__'),
-      gate: { round: 2, state: 'keep', scores: { a: seven(value), b: seven(value) } } });
+      gate: { round: 2, state: 'keep', scores: { a: seven(value), b: seven(value), c: seven(value) } } });
     fs.copyFileSync(path.join(root, VDOCS, 'a/page.mdx'), path.join(root, VDOCS, 'a/other.mdx'));
     commitFixture('other page');
     record(scored('a/page', 8.5));
@@ -615,7 +620,7 @@ describe('judge run binding', () => {
     expect(result.lines[0]).toBe('a/page: ok');
     expect(errors(result)).toEqual([]);
   });
-  const adminRecording = { ...recording, gate: { ...gate, scores: { a: { ...PASS, 'admin setup': 5 }, b: { ...PASS, 'admin setup': 5 } } } };
+  const adminRecording = { ...recording, gate: { ...gate, scores: { a: { ...PASS, 'admin setup': 5 }, b: { ...PASS, 'admin setup': 5 }, c: { ...PASS, 'admin setup': 5 } } } };
   it('rejects an entry that drops an admin setup score its judge run carries', () => {
     const entry = record(adminRecording);
     delete entry.scores['admin setup'];
@@ -632,7 +637,9 @@ describe('judge run binding', () => {
     expect(result.lines[0]).toBe('a/page: below (admin setup 5 < 7.0)');
   });
   it.each([
-    ['no judge run', (entry) => ({ hash: entry.hash, judged: '2026-11-20', round: 2, judges: ['opus-a', 'opus-b'],
+    ['a new record with only two judges', (entry) => ({ ...entry, judges: entry.judges.slice(0, 2),
+      judgeRun: entry.judgeRun.slice(0, 2) }), 'no judge run'],
+    ['no judge run', (entry) => ({ hash: entry.hash, judged: '2026-11-20', round: 2, judges: ['opus-a', 'opus-b', 'opus-c'],
       scores: PASS, mean: meanOf(PASS), climb: 'anything', commit: entry.commit }), 'no judge run'],
     ['a run file not committed', (entry) => entry, `judge run file ${runFile('opus-a')} is not committed`],
     ['a sha256 mismatch', (entry) => { entry.judgeRun[1].sha256 = 'sha256:' + '0'.repeat(64); return entry; },
@@ -710,7 +717,7 @@ describe('ratchet rules', () => {
   const day = 24 * 60 * 60 * 1000;
   const ago = (days) => new Date(now - days * day).toISOString();
   const pageFile = () => path.join(root, VDOCS, 'a/page.mdx');
-  const scored = (scores, round = 2) => ({ ...recording, gate: { round, state: 'keep', scores: { a: scores, b: scores } } });
+  const scored = (scores, round = 2) => ({ ...recording, gate: { round, state: 'keep', scores: { a: scores, b: scores, c: scores } } });
   const granted = () => {
     options.event = { pull_request: { labels: [{ name: 'score-exception' }], body } };
     options.exceptionEvents = [{ actor: 'kilbot', at: recent }];
@@ -723,6 +730,130 @@ describe('ratchet rules', () => {
     record(scored(scores));
     options.base = commitFixture('score');
   }
+
+  function twoJudgeBase() {
+    initRepo();
+    const entry = record({ ...recording, gate: { ...gate, scores: { a: seven(8), b: seven(9.4), c: seven(8) } } });
+    entry.judges.pop();
+    git('rm', '-q', entry.judgeRun.pop().path);
+    saveScores(root, { 'a/page': entry });
+    options.base = commitFixture('two judges, lower scores stored');
+    options.changedFiles = ['page-scores.json'];
+    return entry;
+  }
+
+  it('accepts an untouched two-judge record when another page is scored', () => {
+    const old = twoJudgeBase();
+    record(groupRecording, recordGroup);
+    expect(loadScores(root)['a/page']).toEqual(old);
+    expect(run(options).exitCode).toBe(0);
+  });
+
+  it('R2 compares with the median of two base transcripts even when the stored minimum would pass', () => {
+    const old = twoJudgeBase();
+    expect(old.mean).toBe(8);
+    fs.writeFileSync(path.join(root, old.judgeRun[1].path), transcript(seven(8)));
+    commitFixture('change the old transcript on this branch');
+    record(scored(seven(8.2), 3));
+    const result = run(options);
+    expect(result.exitCode).toBe(1);
+    expect(result.lines[0]).toBe('a/page: drop (mean 8.2 is more than 0.4 below the previous 8.7)');
+  });
+
+  it.each(['missing', 'unparseable'])('R2 uses stored scores if a base transcript is %s', (kind) => {
+    const file = path.join(root, twoJudgeBase().judgeRun[1].path);
+    if (kind === 'missing') fs.unlinkSync(file);
+    else fs.writeFileSync(file, 'no table');
+    options.base = commitFixture(kind);
+    record(scored(seven(8.2), 3));
+    expect(run(options).exitCode).toBe(0);
+  });
+
+  function singleJudgeBase() {
+    const beforeCommit = initRepo();
+    saveScores(root, { 'a/page': { hash: pageHash(root, 'a/page'), seeded: true, scores: seven(9.5), mean: 9.5 } });
+    fs.appendFileSync(pageFile(), '\nEdited since the seed');
+    options.base = commitFixture('one judge on the earlier version');
+    options.changedFiles = ['page-scores.json'];
+    return beforeCommit;
+  }
+
+  it.each([false, true])('R2 needs before even for a higher score after one judge, waived by exception: %s', (waive) => {
+    singleJudgeBase();
+    record(scored(seven(10)));
+    if (waive) granted();
+    const result = run(options);
+    expect(result.exitCode).toBe(waive ? 0 : 1);
+    expect(result.lines[0]).toBe('a/page: no old score (the previous record came from one judge: score that version with three judges too (--before-run, --before-commit))');
+    if (waive) expect(result.lines).toContain('::warning::score-exception granted; waived: a/page. Re-score them within 24 h.');
+  });
+
+  it.each([
+    [8.2, 0, 'a/page: ok'],
+    [8, 1, 'a/page: drop (mean 8 is more than 0.4 below the previous 8.5)'],
+  ])('R2 compares %s with the three-judge before score of 8.5, ignoring the seed of 9.5', (value, exitCode, line) => {
+    const beforeCommit = singleJudgeBase();
+    record({ ...scored(seven(value)), beforeRun, beforeCommit });
+    const result = run(options);
+    expect(result.exitCode).toBe(exitCode);
+    expect(result.lines[0]).toBe(line);
+  });
+
+  const unneeded = 'has a before score but its previous record does not need one';
+  const beforeFile = `${RUNS_DIR}/a__page/r3/before-opus-a.md`;
+  it.each([
+    ['previous record has a judge run', () => {}, unneeded],
+    ['no previous record', () => {}, unneeded],
+    ['commit outside the base history', (entry) => { entry.before.commit = resolveCommit(root, 'HEAD'); },
+      "before commit is not in the base's history"],
+    ['another version of the page', (entry) => { entry.before.commit = options.base; },
+      'before commit is not the version the previous record was for'],
+    ['changed score', ({ before }) => { before.scores.language = 7; before.mean = meanOf(before.scores); },
+      'before: scores differ from the judge run (language: 7 vs 8)'],
+    ['changed sha256', ({ before }) => { before.judgeRun[0].sha256 = 'sha256:' + '0'.repeat(64); },
+      `before: judge run file ${beforeFile} does not match its sha256`],
+    ['transcript not committed', () => { git('rm', '-q', beforeFile); commitFixture('remove before transcript'); },
+      `before: judge run file ${beforeFile} is not committed`],
+    ['new transcripts reused', (entry) => { entry.before.judgeRun = entry.judgeRun; }, 'before: no judge run'],
+    ['null before', (entry) => { entry.before = null; }, 'malformed before score (not an object)'],
+    ['missing scores', (entry) => { delete entry.before.scores; }, 'malformed before score (no scores)'],
+  ])('an exception cannot waive a forged before score: %s', (kind, forge, problem) => {
+    let beforeCommit;
+    if (kind === 'previous record has a judge run') recordedBase(PASS);
+    else if (kind === 'no previous record') options.base = initRepo();
+    else beforeCommit = singleJudgeBase();
+    options.changedFiles = ['page-scores.json'];
+    const entry = record({ ...scored(seven(8.5), 3), beforeRun, beforeCommit: beforeCommit || options.base });
+    forge(entry);
+    saveScores(root, { 'a/page': entry });
+    granted();
+    const result = run(options);
+    expect(result.exitCode).toBe(1);
+    expect(result.lines).toContain(`::error::page-scores.json: a/page: ${problem}`);
+    if (problem.startsWith('malformed')) expect(result.lines[0]).toContain('a/page: no old score');
+  });
+
+  it('rejects before on a group entry', () => {
+    options.base = initRepo();
+    const group = record(groupRecording, recordGroup);
+    saveScores(root, { 'error-codes': { ...group, before: {} } });
+    options.changedFiles = ['page-scores.json'];
+    const result = run(options);
+    expect(result.exitCode).toBe(1);
+    expect(result.lines).toContain(`::error::page-scores.json: error-codes: ${unneeded}`);
+  });
+
+  it('fails an unchanged entry when a before transcript is edited after recording', () => {
+    const beforeCommit = singleJudgeBase();
+    record({ ...scored(seven(8.5), 3), beforeRun, beforeCommit });
+    options.base = commitFixture('record both versions');
+    fs.appendFileSync(path.join(root, beforeFile), '\nEdited');
+    commitFixture('edit old transcript');
+    options.changedFiles = [beforeFile];
+    const result = run(options);
+    expect(result.exitCode).toBe(1);
+    expect(result.lines).toContain(`::error::page-scores.json: a/page: judge run file ${beforeFile} does not match its sha256`);
+  });
 
   it.each(['missing', 'ok', 'below', 'waived'])('R1: a new page must clear the floor (%s)', (kind) => {
     options.base = baseWithout('a/page');
@@ -752,11 +883,11 @@ describe('ratchet rules', () => {
 
   it.each([
     ['mean 8.4', seven(8.4), 0, 'a/page: ok'],
-    ['mean exactly 8.3', seven(8.3), 0, 'a/page: ok'],
-    ['mean 8.29', seven(8.29), 1, 'a/page: drop (mean 8.29 is more than 0.3 below the previous 8.6)'],
+    ['exactly 0.4 under passes', seven(8.2), 0, 'a/page: ok'],
+    ['0.41 under fails', seven(8.19), 1, 'a/page: drop (mean 8.19 is more than 0.4 below the previous 8.6)'],
     ['a category at 7', seven(8.6, { 'task clarity': 7 }), 0, 'a/page: ok'],
     ['a category at 6.5', seven(10, { 'task clarity': 6.5 }), 0, 'a/page: below (task clarity 6.5 < 7.0)'],
-    ['mean 8.0 with an exception', seven(8), 0, 'a/page: drop (mean 8 is more than 0.3 below the previous 8.6)'],
+    ['mean 8.0 with an exception', seven(8), 0, 'a/page: drop (mean 8 is more than 0.4 below the previous 8.6)'],
   ])('R2: a changed entry may not drop far (%s)', (name, scores, exitCode, line) => {
     recordedBase(seven(8.6));
     record(scored(scores, 3));
@@ -774,7 +905,7 @@ describe('ratchet rules', () => {
       '::warning::a/page: below the floor (mean 7.6 < 8.0), passes because the previous mean was 7. Climb it when you can.'],
     ['within the drop', seven(7.6), seven(7.4), 0, 'a/page: below (mean 7.4 < 8.0)',
       '::warning::a/page: below the floor (mean 7.4 < 8.0), passes because the previous mean was 7.6. Climb it when you can.'],
-    ['drop', seven(7.6), seven(7.2), 1, 'a/page: drop (mean 7.2 is more than 0.3 below the previous 7.6)'],
+    ['drop', seven(7.6), seven(7.1), 1, 'a/page: drop (mean 7.1 is more than 0.4 below the previous 7.6)'],
   ])('R2: an under-floor entry passes unless it drops far (%s)', (name, previous, scores, exitCode, line, warning) => {
     recordedBase(previous);
     record(scored(scores, 3));
@@ -837,11 +968,11 @@ describe('ratchet rules', () => {
     record(scored(seven(8.5)));
     saveScores(root, { 'a/page': { ...loadScores(root)['a/page'], mean: 8 } });
     options.base = commitFixture('score with a hand-set mean');
-    record(scored(seven(8.1), 3));
+    record(scored(seven(8.09), 3));
     options.changedFiles = ['page-scores.json'];
     const result = run(options);
     expect(result.exitCode).toBe(1);
-    expect(result.lines[0]).toBe('a/page: drop (mean 8.1 is more than 0.3 below the previous 8.5)');
+    expect(result.lines[0]).toBe('a/page: drop (mean 8.09 is more than 0.4 below the previous 8.5)');
   });
 
   it('walks past 50 edits to the matching commit', () => {
