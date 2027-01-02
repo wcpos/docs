@@ -89,8 +89,10 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+// The recorder puts a runHeader line above the judge's text, so leading header lines do not make a stored copy another transcript.
+const LEADING_HEADERS = /^(?:\s*<!-- page-scores run: .*-->\s*(?:\n|$))+/;
 function repeatedText(texts) {
-  const normalized = texts.map((text) => text.replaceAll('\r\n', '\n').trim());
+  const normalized = texts.map((text) => text.replaceAll('\r\n', '\n').replace(LEADING_HEADERS, '').trim());
   for (const [j, text] of normalized.entries()) {
     const i = normalized.indexOf(text);
     if (i < j) return [i, j];

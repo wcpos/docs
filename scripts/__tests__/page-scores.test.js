@@ -387,6 +387,21 @@ describe('recording scores', () => {
     expect(fs.existsSync(path.join(root, SCORES_FILE))).toBe(false);
   });
 
+  it('refuses the stored copy of the run as the before run without changing the runs or the scores', () => {
+    const options = { root, commit: 'HEAD', doc: 'a/page', gate, climb: 'a__page', run };
+    recordFromGate(options);
+    saveScores(root, { 'a/page': { mean: 9 } });
+    const beforeRun = path.join(root, 'page-scores/runs/a__page/r17');
+    const snapshot = () => [path.join(root, SCORES_FILE), ...fs.readdirSync(path.join(root, 'page-scores/runs'), { recursive: true })
+      .sort().map((file) => path.join(root, 'page-scores/runs', file))]
+      .map((file) => [file, fs.statSync(file).isFile() && fs.readFileSync(file, 'utf8')]);
+    const before = snapshot();
+    expect(fs.readdirSync(beforeRun).sort()).toEqual(['opus-a.md', 'opus-b.md', 'opus-c.md']);
+    expect(() => recordFromGate({ ...options, beforeRun, beforeCommit: 'HEAD' }))
+      .toThrow(`${path.join(run, 'opus-a.md')} and ${path.join(beforeRun, 'opus-a.md')} hold the same text`);
+    expect(snapshot()).toEqual(before);
+  });
+
   it('writes neither run when before-run lacks opus-c.md', () => {
     const beforeRun = path.join(root, 'old');
     fs.mkdirSync(beforeRun);
@@ -611,11 +626,17 @@ describe('score persistence and CLI', () => {
 });
 
 describe('repeatedText', () => {
+  const header = runHeader({ doc: 'a/page', climb: 'a__page', round: 17, judge: 'opus-a' });
   it.each([
     ['no pair', ['first', 'second', 'third'], null],
     ['a pair', ['first', 'second', 'third', 'second'], [1, 3]],
     ['line endings and outer white space', [' \ta\r\nb\r\nc\n', 'other', 'a\nb\nc  '], [0, 2]],
     ['one different digit', ['score 8.5', 'score 8.6'], null],
+    ['one header line on a copy', ['a\nb', `${header}\na\nb`], [0, 1]],
+    ['two header lines on a copy', ['a\nb', `\uFEFF${header}\r\n \n ${header} \r\n\r\na\r\nb`], [0, 1]],
+    ['the same header line on different texts', [`${header}\na`, `${header}\nb`], null],
+    // 'ab' is what is left when the line goes with its line breaks.
+    ['a header line in the middle of one', ['a\nb', 'ab', `a\n${header}\nb`], null],
   ])('compares texts with %s', (name, texts, expected) => {
     expect(repeatedText(texts)).toEqual(expected);
   });

@@ -821,8 +821,19 @@ describe('ratchet rules', () => {
     expect(result.lines[0]).toBe(line);
   });
 
-  it.each(['across runs', 'within one run'])('rejects repeated text %s even with a score exception', (kind) => {
-    const across = kind === 'across runs';
+  // Puts the source transcript under the target's own header line; `whole` keeps the source's header line below it.
+  function copyTranscript(source, target, whole = false) {
+    const file = path.join(root, target.path);
+    const header = fs.readFileSync(file, 'utf8').split('\n')[0];
+    const body = fs.readFileSync(path.join(root, source.path), 'utf8').split('\n').slice(whole ? 0 : 1).join('\n');
+    const text = header + '\n' + body;
+    fs.writeFileSync(file, text);
+    target.sha256 = sha256Of(text);
+    target.column = source.column;
+  }
+
+  it.each(['across runs', 'across runs as stored copies', 'within one run'])('rejects repeated text %s even with a score exception', (kind) => {
+    const across = kind.startsWith('across runs');
     const opts = scored(seven(6.5), 3);
     if (across) {
       opts.beforeCommit = singleJudgeBase();
@@ -831,16 +842,7 @@ describe('ratchet rules', () => {
     options.changedFiles = ['page-scores.json'];
     const entry = record(opts);
     const targets = across ? entry.before.judgeRun : [entry.judgeRun[1]];
-    for (const [i, target] of targets.entries()) {
-      const source = entry.judgeRun[i];
-      const file = path.join(root, target.path);
-      const header = fs.readFileSync(file, 'utf8').split('\n')[0];
-      const body = fs.readFileSync(path.join(root, source.path), 'utf8').split('\n').slice(1).join('\n');
-      const text = header + '\n' + body;
-      fs.writeFileSync(file, text);
-      target.sha256 = sha256Of(text);
-      target.column = source.column;
-    }
+    for (const [i, target] of targets.entries()) copyTranscript(entry.judgeRun[i], target, kind.endsWith('stored copies'));
     if (across) Object.assign(entry.before, { scores: entry.scores, mean: entry.mean });
     saveScores(root, { 'a/page': entry });
     commitFixture('repeat transcript bodies under the correct headers');
@@ -854,6 +856,26 @@ describe('ratchet rules', () => {
     expect(waived.exitCode).toBe(1);
     expect(waived.lines).toContain('::warning::score-exception granted; gate edits waived: scripts/check-page-scores.js.');
     expect(waived.lines).toContain(problem);
+  });
+
+  it.each(['group', 'renamed'])('rejects repeated text in a %s entry', (kind) => {
+    const group = kind === 'group';
+    options.base = initRepo();
+    options.changedFiles = ['page-scores.json'];
+    const entry = group ? record(groupRecording, recordGroup) : record();
+    copyTranscript(entry.judgeRun[0], entry.judgeRun[1]);
+    saveScores(root, { [group ? 'error-codes' : 'a/page']: entry });
+    const commit = commitFixture('repeat a transcript body');
+    if (!group) {
+      options.base = commit; // the repeat is already on the base, so the carry itself is exact
+      git('mv', `${VDOCS}/a/page.mdx`, `${VDOCS}/a/renamed.mdx`);
+      commitFixture('rename');
+      carry({ root, carry: 'a/page', doc: 'a/renamed', commit: 'HEAD' });
+    }
+    const result = run(options);
+    expect(result.exitCode).toBe(1);
+    expect(result.lines.filter((line) => line.startsWith('::error::page-scores.json'))).toEqual([`::error::page-scores.json: ${
+      group ? 'error-codes' : 'a/renamed'}: judge run files ${entry.judgeRun[0].path} and ${entry.judgeRun[1].path} hold the same text`]);
   });
 
   const unneeded = 'has a before score but its previous record does not need one';

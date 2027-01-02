@@ -278,9 +278,9 @@ function checkIntegrity({ root, base, entries, baseEntries = baseScores(root, ba
     for (const item of entry.judgeRun.concat(entry.before?.judgeRun || [])) {
       if (!isPlain(item)) continue;
       const { text } = committedRun(root, item.path, item.sha256);
-      if (text !== undefined) runs.push({ path: item.path, body: text.slice(text.indexOf('\n') + 1) });
+      if (text !== undefined) runs.push({ path: item.path, text });
     }
-    const pair = repeatedText(runs.map(({ body }) => body));
+    const pair = repeatedText(runs.map(({ text }) => text));
     if (pair) {
       const [pathA, pathB] = pair.map((i) => runs[i].path);
       errors.push(`${key}: judge run files ${pathA} and ${pathB} hold the same text`);
