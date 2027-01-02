@@ -22,8 +22,10 @@ const REQUIRED_CATEGORIES = Object.keys(CATEGORY_KEYWORDS);
 const OPTIONAL_CATEGORIES = ['admin setup'];
 // Judge transcripts are committed here so the gate can recompute each entry's scores (ruling 2026-11-12).
 const RUNS_DIR = 'page-scores/runs';
-// The front desk requires two Opus judges for every recorded score.
-const JUDGES = ['opus-a', 'opus-b'];
+// The front desk requires three Opus judges for every recorded score.
+const JUDGES = ['opus-a', 'opus-b', 'opus-c'];
+// The same three judges on the version the previous record was for.
+const BEFORE_JUDGES = JUDGES.map((judge) => 'before-' + judge);
 
 const sha256Of = (buffer) => 'sha256:' + crypto.createHash('sha256').update(buffer).digest('hex');
 const runPath = (climb, round, judge) => `${RUNS_DIR}/${climb}/r${round}/${judge}.md`;
@@ -81,10 +83,27 @@ function scoredOptional(text) {
   return OPTIONAL_CATEGORIES.filter((category) => rows.some((row) => cleanCell(row[0]).toLowerCase().includes(category)));
 }
 
-// Per-category minimum across the judges' transcripts.
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+// The recorder puts a runHeader line above the judge's text, so leading header lines do not make a stored copy another transcript.
+const LEADING_HEADERS = /^(?:\s*<!-- page-scores run: .*-->\s*(?:\n|$))+/;
+function repeatedText(texts) {
+  const normalized = texts.map((text) => text.replaceAll('\r\n', '\n').replace(LEADING_HEADERS, '').trim());
+  for (const [j, text] of normalized.entries()) {
+    const i = normalized.indexOf(text);
+    if (i < j) return [i, j];
+  }
+  return null;
+}
+
+// Per-category median across the judges' transcripts.
 function runScores(texts, columns, categories) {
   const parsed = texts.map((text, i) => parseJudgeTable(text, columns[i], categories));
-  return Object.fromEntries(categories.map((key) => [key, Math.min(...parsed.map((scores) => scores[key]))]));
+  return Object.fromEntries(categories.map((key) => [key, median(parsed.map((scores) => scores[key]))]));
 }
 
 function reader(root, commit) {
@@ -229,5 +248,5 @@ function evaluate(root, doc, entries) {
 module.exports = {
   VDOCS, IMG, IMG_ROOTS, SCORES_FILE, MEAN_FLOOR, CATEGORY_FLOOR, RATCHET_SHARE, GROUPS, CATEGORY_KEYWORDS, REQUIRED_CATEGORIES, resolveCommit,
   OPTIONAL_CATEGORIES, docSource, referencedPaths, hashInputs, pageHash, pageContent, groupOf, loadScores, saveScores, meanOf, belowFloor, evaluate,
-  RUNS_DIR, JUDGES, sha256Of, runPath, climbOf, runHeader, pageColumn, parseJudgeTable, runScores, scoredOptional,
+  RUNS_DIR, JUDGES, BEFORE_JUDGES, median, sha256Of, runPath, climbOf, runHeader, pageColumn, parseJudgeTable, runScores, scoredOptional, repeatedText,
 };
